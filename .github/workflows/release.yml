@@ -1,0 +1,122 @@
+name: Test and release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: cargo fmt --all -- --check
+      - run: cargo test --release --locked
+      - run: python3 benchmarks/android/report.py --check README.md
+
+  build:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: linux-x86_64, target: x86_64-unknown-linux-musl, runner: ubuntu-24.04}
+          - {platform: linux-arm64, target: aarch64-unknown-linux-musl, runner: ubuntu-24.04-arm}
+          - {platform: macos-universal, target: aarch64-apple-darwin, runner: macos-15}
+          - {platform: android-arm64-v8a, target: aarch64-linux-android, runner: ubuntu-24.04}
+    runs-on: ${{ matrix.runner }}
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Match the tag to the crate version
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          test "$GITHUB_REF_NAME" = "v$version"
+      - run: rustup target add "$TARGET"
+      - name: Build a static Linux executable and run it
+        if: startsWith(matrix.platform, 'linux')
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y musl-tools
+          export CC=musl-gcc
+          export "CARGO_TARGET_$(echo "$TARGET" | tr '[:lower:]-' '[:upper:]_')_LINKER=musl-gcc"
+          cargo build --release --locked --target "$TARGET" --bin storepack-apk
+          mkdir -p staging
+          cp "target/$TARGET/release/storepack-apk" staging/
+          if readelf -l staging/storepack-apk | grep -q INTERP; then exit 1; fi
+          python3 scripts/smoke.py --binary staging/storepack-apk
+      - name: Build and test the universal macOS executable
+        if: matrix.platform == 'macos-universal'
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '11.0'
+        run: |
+          rustup target add x86_64-apple-darwin
+          for arch in x86_64 aarch64; do
+            cargo build --release --locked --target "$arch-apple-darwin" --bin storepack-apk
+          done
+          mkdir -p staging
+          lipo -create target/{aarch64,x86_64}-apple-darwin/release/storepack-apk -output staging/storepack-apk
+          codesign --force --sign - staging/storepack-apk
+          lipo -verify_arch arm64 x86_64 staging/storepack-apk
+          python3 scripts/smoke.py --binary staging/storepack-apk
+      - name: Build the Android NDK executable
+        if: matrix.platform == 'android-arm64-v8a'
+        run: |
+          ndk="$ANDROID_HOME/ndk/27.3.13750724"
+          if [ ! -d "$ndk" ]; then sdkmanager 'ndk;27.3.13750724'; fi
+          bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$bin/aarch64-linux-android24-clang"
+          export AR_aarch64_linux_android="$bin/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          cargo build --release --locked --target "$TARGET" --bin storepack-apk
+          mkdir -p staging
+          cp "target/$TARGET/release/storepack-apk" staging/
+          "$bin/llvm-readelf" --program-headers staging/storepack-apk | grep /system/bin/linker64
+          "$bin/llvm-readelf" --program-headers staging/storepack-apk | awk '/ LOAD / { n++; if ($NF != "0x4000") exit 1 } END { if (!n) exit 1 }'
+      - run: python3 scripts/package.py --binary staging/storepack-apk --platform "$PLATFORM" --target "$TARGET"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish verified archives and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          for platform in linux-x86_64 linux-arm64 macos-universal android-arm64-v8a; do
+            test -s "storepack-apk-$GITHUB_REF_NAME-$platform.tar.gz"
+          done
+          sha256sum *.tar.gz > SHA256SUMS
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft \
+              --title "StorePack APK $GITHUB_REF_NAME" --notes-file "../docs/releases/$GITHUB_REF_NAME.md"
+          fi
+          gh release upload "$GITHUB_REF_NAME" *.tar.gz SHA256SUMS --clobber
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

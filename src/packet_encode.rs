@@ -1,0 +1,499 @@
+//! Server-only search. Every candidate describes the original compressed bytes.
+use crate::bytes::{invalid, var, Result};
+use crate::deflate::{self, Fragment};
+use crate::packet::{self, Info, MAX_OUTPUT, MAX_PLAN, TARGET};
+use crate::{format, tokens, zip, PackStats};
+use rayon::{prelude::*, ThreadPool};
+use std::ops::Range;
+
+#[derive(Clone)]
+enum Piece {
+    Copy(usize),
+    Deflate(usize, Fragment),
+}
+#[derive(Clone)]
+struct Group {
+    start: usize,
+    end: usize,
+    estimate: usize,
+    pieces: Vec<Piece>,
+}
+struct Builder {
+    groups: Vec<Group>,
+    current: Group,
+}
+impl Group {
+    fn at(start: usize) -> Self {
+        Self {
+            start,
+            end: start,
+            estimate: 0,
+            pieces: Vec::new(),
+        }
+    }
+}
+impl Builder {
+    fn flush(&mut self) {
+        if self.current.start != self.current.end {
+            let end = self.current.end;
+            self.groups
+                .push(std::mem::replace(&mut self.current, Group::at(end)));
+        }
+    }
+    fn add(&mut self, n: usize, estimate: usize, p: Piece) {
+        if self.current.end - self.current.start + n > TARGET
+            || self.current.estimate + estimate + format::TABLE_BYTES > MAX_PLAN
+        {
+            self.flush();
+        }
+        self.current.end += n;
+        self.current.estimate += estimate;
+        self.current.pieces.push(p);
+    }
+    fn raw(&mut self, mut n: usize) {
+        while n != 0 {
+            let k = n.min(MAX_OUTPUT);
+            self.add(k, k + 8, Piece::Copy(k));
+            n -= k;
+        }
+    }
+    fn fragment(&mut self, entry: usize, f: Fragment) {
+        let n = f.range.len();
+        let estimate = 16 + f.columns.sizes().iter().sum::<usize>();
+        if n > MAX_OUTPUT || estimate + format::TABLE_BYTES > MAX_PLAN {
+            self.raw(n);
+        } else {
+            self.add(n, estimate, Piece::Deflate(entry, f));
+        }
+    }
+}
+
+struct Candidate {
+    info: Info,
+    frame: Vec<u8>,
+}
+impl Candidate {
+    fn encode(
+        z: &mut zstd::bulk::Compressor<'_>,
+        mode: u8,
+        output: usize,
+        body: &[u8],
+    ) -> Result<Self> {
+        let frame = z.compress(body)?;
+        Ok(Self {
+            info: Info {
+                mode,
+                output,
+                plan: body.len(),
+                compressed: frame.len(),
+            },
+            frame,
+        })
+    }
+    fn consider(
+        &mut self,
+        z: &mut zstd::bulk::Compressor<'_>,
+        mode: u8,
+        body: &[u8],
+    ) -> Result<()> {
+        if body.len() <= MAX_PLAN {
+            let alt = Self::encode(z, mode, self.info.output, body)?;
+            if alt.frame.len() < self.frame.len() {
+                *self = alt;
+            }
+        }
+        Ok(())
+    }
+}
+struct Encoded {
+    best: Candidate,
+    entries: Vec<usize>,
+}
+
+fn raw_candidates(
+    z: &mut zstd::bulk::Compressor<'_>,
+    raw: &[u8],
+    best: &mut Candidate,
+) -> Result<()> {
+    if raw.len() < 128 {
+        return Ok(());
+    }
+    // Screen permutations on representative page-aligned slices. The full frame
+    // always decides; a poor sample can only skip a candidate, never enlarge it.
+    let sample = if raw.len() > 256 << 10 {
+        let mut sample = Vec::new();
+        for at in [0, (raw.len() / 2) & !4095, (raw.len() - (64 << 10)) & !4095] {
+            sample.extend_from_slice(&raw[at..at + (64 << 10)]);
+        }
+        Some(sample)
+    } else {
+        None
+    };
+    let sample_size = sample
+        .as_deref()
+        .map(|s| zstd::bulk::compress(s, 5).map(|f| f.len()))
+        .transpose()?
+        .unwrap_or(0);
+    for mode in 64..=67 {
+        if let Some(s) = &sample {
+            let mut perm = vec![0; s.len()];
+            packet::shuffle(s, &mut perm, mode, false);
+            if zstd::bulk::compress(&perm, 5)?.len() >= sample_size {
+                continue;
+            }
+        }
+        let mut perm = vec![0; raw.len()];
+        packet::shuffle(raw, &mut perm, mode, false);
+        best.consider(z, mode, &perm)?;
+    }
+    Ok(())
+}
+fn columns_frame(fields: [&[u8]; 7]) -> Vec<u8> {
+    let mut body =
+        Vec::with_capacity(format::TABLE_BYTES + fields.iter().map(|s| s.len()).sum::<usize>());
+    for f in &fields[..6] {
+        body.extend_from_slice(&(f.len() as u32).to_le_bytes());
+    }
+    for f in fields {
+        body.extend_from_slice(f);
+    }
+    body
+}
+
+fn encode_group(g: Group, apk: &[u8], level: i32, preferred: &[u8]) -> Result<Encoded> {
+    let raw = &apk[g.start..g.end];
+    let mut z = zstd::bulk::Compressor::new(level)?;
+    z.include_checksum(true)?;
+    let mut best = Candidate::encode(&mut z, 0, raw.len(), raw)?;
+    let mut entries = Vec::new();
+    if !g.pieces.iter().any(|p| matches!(p, Piece::Deflate(..))) {
+        raw_candidates(&mut z, raw, &mut best)?;
+        return Ok(Encoded { best, entries });
+    }
+    let (mut records, mut copy) = (Vec::new(), Vec::new());
+    let mut c = deflate::Columns::default();
+    let mut at = g.start;
+    let mut phases = Vec::new();
+    for part in g.pieces {
+        match part {
+            Piece::Copy(n) => {
+                var(&mut records, (n as u32) << 2);
+                copy.extend_from_slice(&apk[at..at + n]);
+                at += n;
+            }
+            Piece::Deflate(id, mut f) => {
+                let n = f.range.len();
+                let kind = if f.whole {
+                    1
+                } else if f.continuation {
+                    3
+                } else {
+                    2
+                };
+                var(&mut records, ((n as u32) << 2) | kind);
+                if !f.whole {
+                    var(&mut records, f.blocks);
+                    records.push(f.prefix);
+                    if f.continuation {
+                        phases.push((records.len(), f.phase));
+                    }
+                }
+                c.headers.append(&mut f.columns.headers);
+                c.runs.append(&mut f.columns.runs);
+                c.lengths.append(&mut f.columns.lengths);
+                c.distances.append(&mut f.columns.distances);
+                c.literals.append(&mut f.columns.literals);
+                c.positions.append(&mut f.columns.positions);
+                entries.push(id);
+                at += n;
+            }
+        }
+    }
+    debug_assert_eq!(at, g.end);
+    let mut distances = vec![c.distances];
+    let mut sequences = vec![(c.runs, c.lengths)];
+    if !distances[0].is_empty() {
+        let split = tokens::pack_distances(&distances[0])?;
+        distances.extend(split);
+        for bits in [4, 5] {
+            sequences.push(tokens::pack_sequences(
+                &sequences[0].0,
+                &sequences[0].1,
+                bits,
+            )?);
+        }
+    }
+    let mut aligned_records = Vec::with_capacity(records.len() + phases.len());
+    let mut previous = 0;
+    for (pos, phase) in phases {
+        aligned_records.extend_from_slice(&records[previous..pos]);
+        aligned_records.push(phase);
+        previous = pos;
+    }
+    aligned_records.extend_from_slice(&records[previous..]);
+    for literal_bits in 0..=3 {
+        let sorted;
+        let (rec, literals) = if literal_bits == 0 {
+            (&records, &c.literals)
+        } else {
+            sorted = tokens::pack_literals(&c.literals, &c.positions, literal_bits);
+            (&aligned_records, &sorted)
+        };
+        for (seq, (runs, lens)) in sequences.iter().enumerate() {
+            for (di, dist) in distances.iter().enumerate() {
+                let filters = tokens::Filters {
+                    sequences: seq as u8,
+                    distances: di as u8,
+                    literal_bits,
+                };
+                if !preferred.is_empty() && !preferred.contains(&filters.mode()) {
+                    continue;
+                }
+                let body = columns_frame([rec, &copy, &c.headers, runs, lens, dist, literals]);
+                best.consider(&mut z, filters.mode(), &body)?;
+            }
+        }
+    }
+    if best.info.mode == 0 {
+        entries.clear();
+    }
+    Ok(Encoded { best, entries })
+}
+
+/// Evaluate single groups and neighboring pairs, then choose the smallest
+/// measured path. Keep the first packet independent for prompt first output.
+fn select_packets(
+    groups: &[Group],
+    apk: &[u8],
+    level: i32,
+    pool: &ThreadPool,
+) -> Result<Vec<Encoded>> {
+    let singles = pool.install(|| {
+        groups
+            .par_iter()
+            .map(|g| encode_group(g.clone(), apk, level, &[]))
+            .collect::<Result<Vec<_>>>()
+    })?;
+    let mut pairs = pool.install(|| {
+        (0..groups.len())
+            .into_par_iter()
+            .map(|i| -> Result<Option<Encoded>> {
+                if i < 2 {
+                    return Ok(None);
+                }
+                let a = &groups[i - 1];
+                let b = &groups[i];
+                if b.end - a.start > MAX_OUTPUT
+                    || a.estimate + b.estimate + format::TABLE_BYTES > MAX_PLAN
+                {
+                    return Ok(None);
+                }
+                let modes = [
+                    singles[i - 1].best.info.mode,
+                    singles[i].best.info.mode,
+                    11,
+                    43,
+                ];
+                let mut pair = a.clone();
+                pair.end = b.end;
+                pair.pieces.extend_from_slice(&b.pieces);
+                Ok(Some(encode_group(pair, apk, level, &modes)?))
+            })
+            .collect::<Result<Vec<_>>>()
+    })?;
+    let mut cost = vec![0u64; groups.len() + 1];
+    let mut paired = vec![false; groups.len() + 1];
+    for (i, single) in singles.iter().enumerate() {
+        cost[i + 1] = cost[i] + single.best.frame.len() as u64 + 13;
+        if let Some(p) = &pairs[i] {
+            let pair_cost = cost[i - 1] + p.best.frame.len() as u64 + 13;
+            if pair_cost < cost[i + 1] {
+                cost[i + 1] = pair_cost;
+                paired[i + 1] = true;
+            }
+        }
+    }
+    let mut singles: Vec<_> = singles.into_iter().map(Some).collect();
+    let mut selected = Vec::new();
+    let mut end = groups.len();
+    while end != 0 {
+        if paired[end] {
+            selected.push(pairs[end - 1].take().unwrap());
+            end -= 2;
+        } else {
+            selected.push(singles[end - 1].take().unwrap());
+            end -= 1;
+        }
+    }
+    selected.reverse();
+    Ok(selected)
+}
+
+pub(crate) fn pack(apk: &[u8], level: i32, pool: &ThreadPool) -> Result<(Vec<u8>, PackStats)> {
+    let entries = zip::deflate_entries(apk)?;
+    let fragments = pool.install(|| {
+        entries
+            .par_iter()
+            .map(|e| deflate::fragments(&apk[e.range.clone()], e.expanded, TARGET).ok())
+            .collect::<Vec<_>>()
+    });
+    let mut builder = Builder {
+        groups: Vec::new(),
+        current: Group::at(0),
+    };
+    let mut pos = 0;
+    for (id, (entry, parts)) in entries.iter().zip(fragments).enumerate() {
+        let Range { start, end } = entry.range;
+        builder.raw(start - pos);
+        if let Some(parts) = parts {
+            for part in parts {
+                builder.fragment(id, part);
+            }
+        } else {
+            builder.raw(end - start);
+        }
+        pos = end;
+    }
+    builder.raw(apk.len() - pos);
+    builder.flush();
+    let packets = select_packets(&builder.groups, apk, level, pool)?;
+    let mut used = vec![false; entries.len()];
+    let cap = packets
+        .iter()
+        .try_fold(16usize, |n, p| n.checked_add(13 + p.best.frame.len()))
+        .ok_or_else(|| invalid("packet archive size overflow"))?;
+    let mut wire = Vec::with_capacity(cap);
+    wire.extend_from_slice(packet::MAGIC);
+    wire.extend_from_slice(&(apk.len() as u64).to_le_bytes());
+    let mut stats = PackStats {
+        groups: packets.len(),
+        deflate_entries: entries.len(),
+        transformed_entries: 0,
+        plan_bytes: 0,
+    };
+    for p in packets {
+        for id in p.entries {
+            used[id] = true;
+        }
+        stats.plan_bytes = stats
+            .plan_bytes
+            .checked_add(p.best.info.plan)
+            .ok_or_else(|| invalid("plan size overflow"))?;
+        p.best.info.write(&mut wire);
+        wire.extend_from_slice(&p.best.frame);
+    }
+    stats.transformed_entries = used.iter().filter(|&&yes| yes).count();
+    Ok((wire, stats))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn each_match_representation_replays_unaligned_fragments() {
+        // Every block after the first starts with a match referring to the previous block.
+        // Literal 145 has a nine-bit fixed code. Length 258 alternates its two encodings.
+        let (mut raw, mut bit) = (Vec::<u8>::new(), 0usize);
+        let mut put = |v: u32, n: usize| {
+            for k in 0..n {
+                if bit % 8 == 0 {
+                    raw.push(0);
+                }
+                raw[bit / 8] |= (((v >> k) & 1) as u8) << (bit % 8);
+                bit += 1;
+            }
+        };
+        let mut expanded = 0;
+        for i in 0..12 {
+            put(if i == 11 { 3 } else { 2 }, 3);
+            if i == 0 {
+                put(0x8e, 8);
+                expanded += 1;
+            }
+            if i % 2 == 0 {
+                put(0x23, 8);
+                put(31, 5);
+            } else {
+                put(0xa3, 8);
+            }
+            put(0, 5);
+            expanded += 258;
+            put(0x191u32.reverse_bits() >> (32 - 9), 9);
+            expanded += 1;
+            put(0, 7);
+        }
+        if bit % 8 != 0 {
+            let last = raw.last_mut().unwrap();
+            *last |= 0xff << (bit % 8);
+        }
+        let parts = deflate::fragments(&raw, expanded, 3).unwrap();
+        assert!(parts.len() > 2 && parts.iter().any(|f| f.prefix != 1));
+        check_representations(&raw, parts);
+    }
+
+    #[test]
+    fn each_representation_preserves_stored_and_dynamic_blocks() {
+        use flate2::{write::DeflateEncoder, Compression};
+        use std::io::Write;
+        let literals = b"this dynamic Huffman block contains repeated x86 and ARM data".repeat(313);
+        let mut enc = DeflateEncoder::new(Vec::new(), Compression::best());
+        enc.write_all(&literals).unwrap();
+        let dynamic = enc.finish().unwrap();
+        assert_eq!((dynamic[0] >> 1) & 3, 2);
+        // Stored block, nonzero alignment padding, five bytes advancing the literal phase.
+        let mut raw = vec![0xf8, 5, 0, 0xfa, 0xff, 42, 0, 2, 9, 255];
+        raw.extend(dynamic);
+        let expanded = (5 + literals.len()) as u64;
+        for target in [1, raw.len() + 1] {
+            check_representations(&raw, deflate::fragments(&raw, expanded, target).unwrap());
+        }
+    }
+
+    fn check_representations(raw: &[u8], parts: Vec<Fragment>) {
+        for f in parts {
+            let n = f.range.len();
+            let mut rec = vec![];
+            var(
+                &mut rec,
+                ((n as u32) << 2) | if f.continuation { 3 } else { 2 },
+            );
+            var(&mut rec, f.blocks);
+            rec.push(f.prefix);
+            let c = f.columns;
+            let mut ds = vec![c.distances.clone()];
+            ds.extend(tokens::pack_distances(&c.distances).unwrap());
+            let mut seq = vec![(c.runs.clone(), c.lengths.clone())];
+            for bits in [4, 5] {
+                seq.push(tokens::pack_sequences(&c.runs, &c.lengths, bits).unwrap());
+            }
+            for bits in 0..=3 {
+                let mut record = rec.clone();
+                if bits != 0 && f.continuation {
+                    record.push(f.phase);
+                }
+                let lit = if bits == 0 {
+                    c.literals.clone()
+                } else {
+                    tokens::pack_literals(&c.literals, &c.positions, bits)
+                };
+                for (s, (r, l)) in seq.iter().enumerate() {
+                    for (d, dist) in ds.iter().enumerate() {
+                        let body = columns_frame([&record, &[], &c.headers, r, l, dist, &lit]);
+                        let mut restored = vec![0; n];
+                        format::replay_plan(
+                            &body,
+                            &mut restored,
+                            Some(tokens::Filters {
+                                sequences: s as u8,
+                                distances: d as u8,
+                                literal_bits: bits,
+                            }),
+                        )
+                        .unwrap();
+                        assert_eq!(restored, raw[f.range.clone()]);
+                    }
+                }
+            }
+        }
+    }
+}

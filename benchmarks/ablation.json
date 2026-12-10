@@ -1,0 +1,29 @@
+{
+  "match_and_copy": {
+    "package": "com.ss.android.ugc.aweme",
+    "version": "41.5.0",
+    "level": 19,
+    "wire_bytes": {
+      "none": 320985073,
+      "raw": 320905966,
+      "length": 315689378,
+      "length_raw": 315610271,
+      "distance": 312726670,
+      "distance_raw": 312647563,
+      "length_distance": 307318237,
+      "all": 307239130
+    }
+  },
+  "literal_layout": {
+    "douyin": {
+      "flat": 311185932,
+      "ordinal": 311136831,
+      "offset": 307239130
+    },
+    "game": {
+      "flat": 1600454216,
+      "ordinal": 1600050188,
+      "offset": 1592651750
+    }
+  }
+}

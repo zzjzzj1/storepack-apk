@@ -1,0 +1,31 @@
+[package]
+name = "storepack-apk"
+version = "0.4.0"
+edition = "2021"
+default-run = "storepack-apk"
+include = ["Cargo.toml", "Cargo.lock", "build.rs", "src/**", "include/**", "examples/stream_benchmark.c", "examples/benchmark.rs", "tests/**", "README.md", "LICENSE", "THIRD-PARTY.md"]
+description = "Lossless APK distribution for Android app stores with parallel, streaming restoration"
+repository = "https://github.com/zzjzzj1/storepack-apk"
+license = "MIT"
+readme = "README.md"
+keywords = ["apk", "android", "compression", "deflate", "zstd"]
+categories = ["compression", "command-line-utilities"]
+
+[lib]
+name = "apk_replay"
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+rayon = "1.11"
+zstd = { version = "=0.13.3", default-features = false }
+tempfile = "3"
+memmap2 = "0.9"
+
+[dev-dependencies]
+flate2 = "1"
+serde_json = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

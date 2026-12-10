@@ -1,0 +1,13 @@
+/target/
+/dist/
+/.DS_Store
+**/__pycache__/
+/douyin/
+/honor-of-kings/
+/benchmarks/stream-v4/
+*.apk
+*.apks
+*.apkr
+!tests/fixtures/legacy-*.apkr
+*.zst
+*.pftrace
