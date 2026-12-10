@@ -68,7 +68,7 @@ jobs:
           mkdir -p staging
           lipo -create target/{aarch64,x86_64}-apple-darwin/release/storepack-apk -output staging/storepack-apk
           codesign --force --sign - staging/storepack-apk
-          lipo -verify_arch arm64 x86_64 staging/storepack-apk
+          lipo staging/storepack-apk -verify_arch arm64 x86_64
           python3 scripts/smoke.py --binary staging/storepack-apk
       - name: Build the Android NDK executable
         if: matrix.platform == 'android-arm64-v8a'
