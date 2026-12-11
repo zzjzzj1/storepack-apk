@@ -150,8 +150,11 @@ def app_anchor(app):
 def intro(cohort):
     orig, direct, _, wire = sizes(cohort)
     delta = median(paired(a,'cold','sp05','zstd') for a in cohort)/1000
-    return (f'StorePack APK 是面向 Android 应用商店全量分发的无损压缩库。服务端利用 APK 内已有的 DEFLATE 结构压缩下载包，'
-            f'客户端多线程流式还原，输出与原始签名 APK 逐字节一致。在 {len(cohort)} 款应用上，0.5.0 的下载总量比原包小 '
+    return ('StorePack APK 是面向 Android 应用商店全量分发的无损压缩库。服务端利用 APK 内已有的 DEFLATE 结构压缩下载包，'
+            '客户端还原的文件与原始签名 APK 逐字节一致。\n\n'
+            '**边下载边还原。** 客户端的流式还原接口直接读取下载流，多个工作线程并行还原已收到的独立分包。'
+            '接口按原 APK 的字节顺序将结果流式写入目标文件或 Android 安装会话。\n\n'
+            f'在 {len(cohort)} 款应用上，0.5.0 的下载总量比原包小 '
             f'**{(1-wire/orig):.2%}**，比直接 Zstd 再小 **{(1-wire/direct):.2%}**。'
             f'真机冷读时，相对直接 Zstd 的额外还原耗时中位数为 **{delta:.2f} 秒**。')
 
