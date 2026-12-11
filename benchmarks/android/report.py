@@ -142,6 +142,11 @@ def table_row(*cells):
     return '| ' + ' | '.join(cells) + ' |'
 
 
+def app_anchor(app):
+    # GitHub lowercases custom anchor names, including mixed-case Android package IDs.
+    return app['package'].lower().replace('.', '-')
+
+
 def intro(cohort):
     orig, direct, _, wire = sizes(cohort)
     delta = median(paired(a,'cold','sp05','zstd') for a in cohort)/1000
@@ -266,7 +271,7 @@ def app_tables(app, results):
     fastest = min(metric(r.cold, 'restore_ms') for r in verified)
     rss = [metric(r.cold, 'rss_kib') for r in verified]
     least_rss = min((value for value in rss if value is not None), default=None)
-    lines = [f'<a name="{app["package"].replace(".", "-")}"></a>', '',
+    lines = [f'<a name="{app_anchor(app)}"></a>', '',
              f'### {app["name"]} {app["version"]} · 原包 {app["original_bytes"]/MIB:.2f} MiB', '',
              '| 方案 | 下载大小 | 冷读还原 | 冷读峰值内存 |', '| --- | ---: | ---: | ---: |']
     for method, result in current.items():
@@ -342,7 +347,7 @@ def details(apps, by_app):
                   f'其中 {cpu_samples} 款有完整 CPU 调度记录。失败项标明阶段，未测的热读和缺失的 CPU 采样以「—」表示。'
                   '[补测数据](preflate-once.json)', '']
     lines += ['## 逐应用结果', '',
-              ' · '.join(f'[{a["name"]}](#{a["package"].replace(".", "-")})' for a in apps), '',
+              ' · '.join(f'[{a["name"]}](#{app_anchor(a)})' for a in apps), '',
               '冷读还原计至写完 APK，含刷盘耗时包括同步落盘和关闭文件。峰值内存为进程 RSS 高水位。'
               '峰值 CPU 取连续 20 ms 内所有线程的最高总占用，100% 对应一个逻辑核。单轮最高值覆盖该方案实测的冷、热轮次。', '']
     for app in apps:

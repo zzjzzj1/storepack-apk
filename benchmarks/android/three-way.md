@@ -6,7 +6,7 @@ preflate-rs 逐字节还原 16/21 款，每款冷读一次，其中 14 款有完
 
 ## 逐应用结果
 
-[WPS Office](#cn-wps-moffice_eng) · [唯品会](#com-achievo-vipshop) · [钉钉](#com-alibaba-android-rimet) · [百度地图](#com-baidu-BaiduMap) · [番茄小说](#com-dragon-read) · [支付宝](#com-eg-android-AlipayGphone) · [京东](#com-jingdong-app-mall) · [网易云音乐](#com-netease-cloudmusic) · [美团外卖](#com-sankuai-meituan-takeoutnew) · [美团](#com-sankuai-meituan) · [微博](#com-sina-weibo) · [快手](#com-smile-gifmaker) · [今日头条](#com-ss-android-article-news) · [抖音](#com-ss-android-ugc-aweme) · [淘宝](#com-taobao-taobao) · [微信](#com-tencent-mm) · [QQ](#com-tencent-mobileqq) · [QQ 浏览器](#com-tencent-mtt) · [喜马拉雅](#com-ximalaya-ting-android) · [哔哩哔哩](#tv-danmaku-bili) · [亚马逊购物（中国版）](#cn-amazon-mShop-android)
+[WPS Office](#cn-wps-moffice_eng) · [唯品会](#com-achievo-vipshop) · [钉钉](#com-alibaba-android-rimet) · [百度地图](#com-baidu-baidumap) · [番茄小说](#com-dragon-read) · [支付宝](#com-eg-android-alipaygphone) · [京东](#com-jingdong-app-mall) · [网易云音乐](#com-netease-cloudmusic) · [美团外卖](#com-sankuai-meituan-takeoutnew) · [美团](#com-sankuai-meituan) · [微博](#com-sina-weibo) · [快手](#com-smile-gifmaker) · [今日头条](#com-ss-android-article-news) · [抖音](#com-ss-android-ugc-aweme) · [淘宝](#com-taobao-taobao) · [微信](#com-tencent-mm) · [QQ](#com-tencent-mobileqq) · [QQ 浏览器](#com-tencent-mtt) · [喜马拉雅](#com-ximalaya-ting-android) · [哔哩哔哩](#tv-danmaku-bili) · [亚马逊购物（中国版）](#cn-amazon-mshop-android)
 
 冷读还原计至写完 APK，含刷盘耗时包括同步落盘和关闭文件。峰值内存为进程 RSS 高水位。峰值 CPU 取连续 20 ms 内所有线程的最高总占用，100% 对应一个逻辑核。单轮最高值覆盖该方案实测的冷、热轮次。
 
@@ -103,7 +103,7 @@ preflate-rs 逐字节还原 16/21 款，每款冷读一次，其中 14 款有完
 
 </details>
 
-<a name="com-baidu-BaiduMap"></a>
+<a name="com-baidu-baidumap"></a>
 
 ### 百度地图 22.3.0 · 原包 218.24 MiB
 
@@ -163,7 +163,7 @@ preflate-rs 逐字节还原 16/21 款，每款冷读一次，其中 14 款有完
 
 </details>
 
-<a name="com-eg-android-AlipayGphone"></a>
+<a name="com-eg-android-alipaygphone"></a>
 
 ### 支付宝 12.12.62.8000 · 原包 178.10 MiB
 
@@ -620,7 +620,7 @@ preflate-rs 逐字节还原 16/21 款，每款冷读一次，其中 14 款有完
 
 </details>
 
-<a name="cn-amazon-mShop-android"></a>
+<a name="cn-amazon-mshop-android"></a>
 
 ### 亚马逊购物（中国版） 31.25.1.600 · 原包 35.90 MiB
 
