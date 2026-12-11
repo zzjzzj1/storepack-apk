@@ -3,13 +3,16 @@ import argparse
 import gzip
 import itertools
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from statistics import median
+from typing import Optional
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE / 'three-way.json'
 MIB = 1 << 20
-METHODS = {'zstd': '直接 Zstd', 'sp04': 'StorePack 0.4.0', 'sp05': 'StorePack 0.5.0'}
+METHODS = {'zstd': '直接 Zstd 19', 'sp04': 'StorePack 0.4.0', 'sp05': 'StorePack 0.5.0'}
+LABELS = {**METHODS, 'preflate': 'preflate-rs + Zstd 19'}
 CACHES = {'cold': '冷读', 'warm': '热读'}
 
 
@@ -101,35 +104,42 @@ def load_preflate(path, baseline):
     return rows
 
 
-def resource_table(apps, methods, preflate=None):
-    sampling = ('直接 Zstd 和 StorePack 的典型值先取每款六轮中位数，再跨应用取中位数。'
-                'preflate-rs 的典型值取各款单次冷读峰值的中位数。' if preflate
-                else '典型值先取每款六轮的中位数，再跨应用取中位数。')
-    lines = [sampling + '单轮最高值取各方案已采集的最大值。', '',
-             '| 输入缓存 | 解码器 | 典型峰值 CPU | 单轮最高 CPU | 典型峰值 RSS | 单轮最高 RSS |',
-             '| --- | --- | ---: | ---: | ---: | ---: |']
-    for cache, label in CACHES.items():
-        for codec in methods:
-            samples = [formal(a, cache, codec) for a in apps]
-            def summary(key):
-                return (median(median(r[key] for r in group) for group in samples),
-                        max(r[key] for group in samples for r in group))
-            cpu, cpu_max = summary('peak_cpu_pct_20ms')
-            rss, rss_max = summary('rss_kib')
-            lines.append(f'| {label} | {METHODS[codec]} | {cpu:.1f}% | {cpu_max:.1f}% | '
-                         f'{rss/1024:.2f} MiB | {rss_max/1024:.2f} MiB |')
-        if cache == 'cold' and preflate:
-            valid = [r for r in preflate.values() if r['status'] == 'verified']
-            cpu = [r['peak_cpu_pct_20ms'] for r in valid if r['peak_cpu_pct_20ms'] is not None]
-            rss = [r['rss_kib']/1024 for r in valid]
-            if rss:
-                cpu_stats = f'{median(cpu):.1f}% | {max(cpu):.1f}%' if cpu else '— | —'
-                lines.append(f'| 冷读（单次） | preflate-rs | {cpu_stats} | {median(rss):.2f} MiB | {max(rss):.2f} MiB |')
-    if preflate:
-        valid = [r for r in preflate.values() if r['status'] == 'verified']
-        ncpu = sum(r['peak_cpu_pct_20ms'] is not None for r in valid)
-        lines += ['', f'preflate-rs 的 RSS 统计覆盖 {len(valid)} 款成功还原的应用，CPU 统计覆盖其中有调度记录的 {ncpu} 款。']
-    return lines
+@dataclass
+class Measurement:
+    wire_bytes: Optional[int]
+    cold: list
+    warm: list
+    status: str = 'verified'
+
+
+def collect_measurements(apps, preflate):
+    by_app = {}
+    for app in apps:
+        package = app['package']
+        results = {codec: Measurement(app[codec + '_bytes'], formal(app, 'cold', codec),
+                                      formal(app, 'warm', codec)) for codec in METHODS}
+        if preflate and package in preflate:
+            row = preflate[package]
+            cold = [row] if row['status'] == 'verified' else []
+            results['preflate'] = Measurement(row.get('wire_bytes'), cold, [], row['status'])
+        by_app[package] = results
+    return by_app
+
+
+def metric(trials, key, aggregate=median):
+    values = [r[key] for r in trials if r.get(key) is not None]
+    return aggregate(values) if values else None
+
+
+def cell(value, pattern, best=None, divisor=1):
+    if value is None:
+        return '—'
+    text = pattern.format(value / divisor)
+    return f'**{text}**' if value == best else text
+
+
+def table_row(*cells):
+    return '| ' + ' | '.join(cells) + ' |'
 
 
 def intro(cohort):
@@ -185,125 +195,182 @@ def benefits(cohort):
     return '\n'.join(lines)
 
 
-def render(apps, preflate=None):
+def overview_table(packages, methods, by_app, original):
+    per_100_mib = 100 * MIB / original
+    normalized = {}
+    for method in methods:
+        records = [by_app[p][method] for p in packages]
+        download_mib = sum(r.wire_bytes for r in records) / MIB
+        cold_seconds = sum(metric(r.cold, 'restore_ms') for r in records) / 1000
+        normalized[method] = (download_mib * per_100_mib, cold_seconds * per_100_mib)
+    baseline = normalized['zstd'][0]
+    smallest = min(size for size, _ in normalized.values())
+    fastest = min(elapsed for _, elapsed in normalized.values())
+    lines = ['| 方案 | 下载量 | 较 Zstd 少传 | 冷读还原 |', '| --- | ---: | ---: | ---: |']
+    for method, (size, elapsed) in normalized.items():
+        saved = 1 - size / baseline
+        saving = '基准' if method == 'zstd' else cell(saved, '{:.2%}', 1 - smallest / baseline)
+        lines.append(table_row(LABELS[method], cell(size, '{:.2f} MiB', smallest),
+                               saving, cell(elapsed, '{:.3f} 秒', fastest)))
+    return lines
+
+
+def render(apps, by_app):
     cohort = [a for a in apps if a['headline']]
-    orig, direct, _, wire = sizes(cohort)
-    cold_delta = median(paired(a,'cold','sp05','zstd') for a in cohort)
-    warm_delta = median(paired(a,'warm','sp05','zstd') for a in cohort)
-    lines = [
-        f'{len(cohort)} 款应用各下载一次，原始 APK 合计 **{orig/MIB:,.2f} MiB**，直接 Zstd 为 **{direct/MIB:,.2f} MiB**，'
-        f'StorePack 0.5.0 为 **{wire/MIB:,.2f} MiB**。相对原包节省 **{1-wire/orig:.2%}**，相对直接 Zstd 再省 '
-        f'**{(direct-wire)/MIB:,.2f} MiB（{1-wire/direct:.2%}）**。先计算同一应用、同一轮相对 Zstd 的额外耗时，再按应用取中位数，'
-        f'冷读为 **{cold_delta:.0f} ms**，热读为 **{warm_delta:.0f} ms**。', '',
-    ]
-    common = [a for a in cohort if preflate and preflate[a['package']]['status'] == 'verified']
-    if preflate:
-        completed = sum(r['status'] == 'verified' for r in preflate.values())
-        paragraph = (f'微软 preflate-rs 0.8.0 + Zstd 19 在 {completed}/{len(apps)} 款上完成逐字节还原。'
-                     '其冷读耗时为单次测量，直接 Zstd 和 StorePack 取原六轮中位数。')
-        if common:
-            direct_bytes = sum(a['zstd_bytes'] for a in common)
-            preflate_bytes = sum(preflate[a['package']]['wire_bytes'] for a in common)
-            storepack_bytes = sum(a['sp05_bytes'] for a in common)
-            paragraph += (f'剔除中国版亚马逊后，在三种方案均成功的 {len(common)} 款上，'
-                          f'相对直接 Zstd，preflate-rs 合计节省 **{1-preflate_bytes/direct_bytes:.2%}**，'
-                          f'StorePack 节省 **{1-storepack_bytes/direct_bytes:.2%}**。')
-        lines += [paragraph, '']
-    columns = ['应用', '版本', '原包 MiB', 'Zstd MiB', 'StorePack 0.5.0 MiB', 'StorePack 较 Zstd 节省']
-    if preflate:
-        columns.append('preflate-rs MiB')
-    columns += ['冷读 Zstd ms', '冷读 StorePack ms']
-    if preflate:
-        columns.append('冷读 preflate-rs ms（单次）')
-    lines += ['| ' + ' | '.join(columns) + ' |', '| --- | --- |' + ' ---: |' * (len(columns)-2)]
-    for a in apps:
-        z, v = a['zstd_bytes'], a['sp05_bytes']
-        cells = [a['name'], a['version'], f"{a['original_bytes']/MIB:.2f}", f'{z/MIB:.2f}', f'{v/MIB:.2f}', f'{1-v/z:.2%}']
-        if preflate:
-            r = preflate[a['package']]
-            cells.append(preflate_size(r))
-        cells += [f"{time_ms(a,'cold','zstd'):.0f}", f"{time_ms(a,'cold','sp05'):.0f}"]
-        if preflate:
-            cells.append(f"{r['restore_ms']:.0f}" if r['status'] == 'verified' else '—')
-        lines.append('| ' + ' | '.join(cells) + ' |')
-    resources = resource_table(apps, ('zstd','sp05'), preflate)
-    lines += ['', f'**{len(apps)} 款真机样本的资源占用。** ' + resources[0], *resources[1:]]
+    original, direct, _, wire = sizes(cohort)
+    fixed = tuple(a['package'] for a in cohort)
+    original_bytes = {a['package']: a['original_bytes'] for a in apps}
+    delta = median(paired(a, 'cold', 'sp05', 'zstd') for a in cohort)
+    lines = [f'**固定 {len(cohort)} 款应用。** 每款下载一次，StorePack 0.5.0 相比直接 Zstd 共少传 '
+             f'**{(direct-wire)/MIB:,.2f} MiB（{1-wire/direct:.2%}）**。同一应用、同一轮配对比较，'
+             f'冷读额外还原耗时的中位数为 **{delta/1000:.2f} 秒**。', '']
+
+    # Group by exact APK identities. A new comparison on a subset must not change the fixed cohort.
+    groups = {}
+    for method in LABELS:
+        if method == 'sp04':
+            continue
+        verified = tuple(p for p in fixed if method in by_app[p] and by_app[p][method].status == 'verified')
+        if verified and (verified == fixed or len(verified) > 1):
+            groups.setdefault(verified, []).append(method)
+    full = overview_table(fixed, groups.pop(fixed), by_app, original)
+    if groups:
+        lines += ['<details>', f'<summary>固定 {len(fixed)} 款，每 100 MiB 原包的结果</summary>', '',
+                  *full, '', '</details>', '']
+    else:
+        lines += ['**每 100 MiB 原包的下载量与冷读还原耗时**', '', *full, '']
+    for packages, methods in groups.items():
+        lines += [f'**共同完成的 {len(packages)} 款应用，折算到每 100 MiB 原始 APK**', '',
+                  *overview_table(packages, ['zstd', 'sp05', *methods], by_app,
+                                  sum(original_bytes[p] for p in packages)), '']
+
+    preflate = [row['preflate'] for row in by_app.values() if 'preflate' in row]
+    if len(preflate) > 1:
+        completed = sum(r.status == 'verified' for r in preflate)
+        lines.append(f'preflate-rs 0.8.0 在 {len(preflate)} 款中完成 {completed} 款逐字节还原，每款取一次冷读。'
+                     '直接 Zstd 和 StorePack 各取每款六轮中位数。')
+    else:
+        lines.append('直接 Zstd 和 StorePack 各取每款六轮中位数。')
+    separate = '、'.join(a['name'] for a in apps if not a['headline'])
+    if separate:
+        lines[-1] += f'{separate}单列在逐应用报告中。'
+    lines[-1] += '下载量和还原耗时各自求和，再按同一组原始 APK 的总字节数折算。冷读耗时计至写完 APK。'
     return '\n'.join(lines)
 
 
-def preflate_size(row):
-    if row['status'] == 'verified':
-        return f"{row['wire_bytes']/MIB:.2f}"
-    return '编码失败' if row['status'] == 'encode_failed' else '还原失败'
+def app_tables(app, results):
+    # The archived version belongs in the version comparison, not in the current defaults.
+    current = {m: r for m, r in results.items() if m != 'sp04'}
+    verified = [r for r in current.values() if r.status == 'verified']
+    smallest = min(r.wire_bytes for r in verified)
+    fastest = min(metric(r.cold, 'restore_ms') for r in verified)
+    rss = [metric(r.cold, 'rss_kib') for r in verified]
+    least_rss = min((value for value in rss if value is not None), default=None)
+    lines = [f'<a name="{app["package"].replace(".", "-")}"></a>', '',
+             f'### {app["name"]} {app["version"]} · 原包 {app["original_bytes"]/MIB:.2f} MiB', '',
+             '| 方案 | 下载大小 | 冷读还原 | 冷读峰值内存 |', '| --- | ---: | ---: | ---: |']
+    for method, result in current.items():
+        if result.status != 'verified':
+            reason = {'encode_failed': '编码失败', 'restore_failed': '还原失败'}[result.status]
+            lines.append(table_row(LABELS[method], reason, '—', '—'))
+            continue
+        lines.append(table_row(LABELS[method], cell(result.wire_bytes, '{:,.2f} MiB', smallest, MIB),
+                               cell(metric(result.cold, 'restore_ms'), '{:,.0f} ms', fastest),
+                               cell(metric(result.cold, 'rss_kib'), '{:.2f} MiB', least_rss, 1024)))
+
+    lines += ['', '<details>', '<summary>热读、峰值 CPU、含刷盘耗时与 0.4.0 对照</summary>', '',
+              f'0.4.0 的下载大小为 {app["sp04_bytes"]/MIB:.3f} MiB，0.5.0 为 {app["sp05_bytes"]/MIB:.3f} MiB'
+              f'（v{app["format"][-1]}），差值为 {(app["sp05_bytes"]-app["sp04_bytes"])/1024:+.2f} KiB。'
+              f'同轮配对的新版减旧版还原耗时差为冷读 {paired(app, "cold", "sp05", "sp04"):+.1f} ms、'
+              f'热读 {paired(app, "warm", "sp05", "sp04"):+.1f} ms。', '',
+              '| 方案 | 冷读还原 ms | 热读还原 ms | 冷读含刷盘 ms | 热读含刷盘 ms |',
+              '| --- | ---: | ---: | ---: | ---: |']
+    for method, result in results.items():
+        if result.status == 'verified':
+            times = [cell(metric(trials, key), '{:,.1f}') for key in ('restore_ms', 'synced_ms')
+                     for trials in (result.cold, result.warm)]
+            lines.append(table_row(LABELS[method], *times))
+
+    lines += ['', '| 方案 | 冷读峰值 CPU | 热读峰值 CPU | 单轮最高 CPU | 单轮最高内存 |',
+              '| --- | ---: | ---: | ---: | ---: |']
+    for method, result in results.items():
+        if result.status == 'verified':
+            trials = result.cold + result.warm
+            cpu = [cell(metric(t, 'peak_cpu_pct_20ms'), '{:.1f}%') for t in (result.cold, result.warm)]
+            lines.append(table_row(LABELS[method], *cpu,
+                                   cell(metric(trials, 'peak_cpu_pct_20ms', max), '{:.1f}%'),
+                                   cell(metric(trials, 'rss_kib', max), '{:.2f} MiB', divisor=1024)))
+    return [*lines, '', '</details>', '']
 
 
-def details(apps, preflate=None):
+def resource_table(by_app):
+    lines = []
+    for cache, label in CACHES.items():
+        lines += [f'**{label}**', '', '| 方案 | 典型峰值 CPU | 单轮最高 CPU | 典型峰值内存 | 单轮最高内存 |',
+                  '| --- | ---: | ---: | ---: | ---: |']
+        for method in LABELS:
+            samples = [getattr(row[method], cache) for row in by_app.values() if method in row]
+            samples = [group for group in samples if group]
+            if not samples or (len(samples) == 1 and len(by_app) > 1):
+                continue
+            cells = []
+            for key, pattern, divisor in [('peak_cpu_pct_20ms', '{:.1f}%', 1), ('rss_kib', '{:.2f} MiB', 1024)]:
+                typical = [metric(group, key) for group in samples]
+                typical = [v for v in typical if v is not None]
+                maximum = metric(itertools.chain.from_iterable(samples), key, max)
+                cells.extend([cell(median(typical) if typical else None, pattern, divisor=divisor),
+                              cell(maximum, pattern, divisor=divisor)])
+            lines.append(table_row(LABELS[method], *cells))
+        lines.append('')
+    return lines
+
+
+def details(apps, by_app):
     cohort = [a for a in apps if a['headline']]
-    old, new = sizes(cohort)[2:]
+    original, direct, old, new = sizes(cohort)
+    temperatures = [s['battery_c'] for a in apps for s in a['thermal']]
+    lines = ['# Android 真机逐应用对比', '',
+             '同一台 REDMI K80 Ultra（Android 17、ARM64），同一批已签名的 base APK，Zstd 1.5.7、等级 19。'
+             '直接 Zstd 与两版 StorePack 均顺序写入 APK，每款冷、热各测六轮，表中耗时与峰值内存取各自中位数。'
+             'StorePack 0.5.0 使用默认 4 线程、40 MiB 共享预算，0.4.0 使用 4 线程、32 MiB。'
+             '[首页总览](../../README.md#真机基准) · [测量方法与逐轮记录](README.md)', '']
+    preflate = [r['preflate'] for r in by_app.values() if 'preflate' in r]
+    if preflate:
+        valid = [r for r in preflate if r.cold]
+        cpu_samples = sum(metric(r.cold, 'peak_cpu_pct_20ms') is not None for r in valid)
+        lines += [f'preflate-rs 逐字节还原 {len(valid)}/{len(preflate)} 款，每款冷读一次，'
+                  f'其中 {cpu_samples} 款有完整 CPU 调度记录。失败项标明阶段，未测的热读和缺失的 CPU 采样以「—」表示。'
+                  '[补测数据](preflate-once.json)', '']
+    lines += ['## 逐应用结果', '',
+              ' · '.join(f'[{a["name"]}](#{a["package"].replace(".", "-")})' for a in apps), '',
+              '冷读还原计至写完 APK，含刷盘耗时包括同步落盘和关闭文件。峰值内存为进程 RSS 高水位。'
+              '峰值 CPU 取连续 20 ms 内所有线程的最高总占用，100% 对应一个逻辑核。单轮最高值覆盖该方案实测的冷、热轮次。', '']
+    for app in apps:
+        lines.extend(app_tables(app, by_app[app['package']]))
+
+    lines += ['## 汇总与版本回归', '',
+              f'固定 {len(cohort)} 款各分发一次，原包共 {original/MIB:,.2f} MiB，直接 Zstd 为 {direct/MIB:,.2f} MiB，'
+              f'StorePack 0.5.0 为 {new/MIB:,.2f} MiB。0.5.0 相对直接 Zstd 的同轮额外耗时中位数为'
+              f'冷读 {median(paired(a, "cold", "sp05", "zstd") for a in cohort):.0f} ms、'
+              f'热读 {median(paired(a, "warm", "sp05", "zstd") for a in cohort):.0f} ms。', '']
     smaller = sum(a['sp05_bytes'] < a['sp04_bytes'] for a in apps)
     larger = sum(a['sp05_bytes'] > a['sp04_bytes'] for a in apps)
-    temperatures = [s['battery_c'] for a in apps for s in a['thermal']]
-    lines = ['# Android 顺序流三方对照', '',
-             f'{len(apps)} 款签名 base APK，同一台手机，同一轮依次执行三种方案。直接 Zstd 使用单帧单线程，'
-             '0.4.0 顺序流使用 4 线程和 32 MiB 分包预算，0.5.0 顺序流使用默认 4 线程和 40 MiB。'
-             '三种方案均写入普通文件。表中每个时间是相应应用、方案和缓存条件的六轮中位数，单位为毫秒。'
-             '[方法与原始数据](README.md)', '',
-             f'共 {36*len(apps)} 次正式还原。{len(temperatures)} 次热状态采样均为 0，'
-             f'电池温度范围为 {min(temperatures):.1f}–{max(temperatures):.1f} °C。'
-             '同一应用、同一缓存条件下，每种方案在三个执行位置各出现两次。', '',
-             '## 下载大小', '',
-             f'相对 0.4.0，0.5.0 有 {smaller} 款变小、{larger} 款变大、{len(apps)-smaller-larger} 款相同。'
-             f'沿用剔除中国版亚马逊的 {len(cohort)} 款口径，0.5.0 合计净省 {old-new:,} 字节。', '',
-             '| 应用 | 版本 | 0.5.0 格式 | Zstd MiB | 0.4.0 MiB | 0.5.0 MiB | 新减旧 KiB |',
-             '| --- | --- | --- | ---: | ---: | ---: | ---: |']
-    for a in apps:
-        lines.append(f"| {a['name']} | {a['version']} | v{a['format'][-1]} | {a['zstd_bytes']/MIB:.3f} | "
-                     f"{a['sp04_bytes']/MIB:.3f} | {a['sp05_bytes']/MIB:.3f} | {(a['sp05_bytes']-a['sp04_bytes'])/1024:+.2f} |")
-    lines += ['', '## 顺序还原耗时', '']
+    lines += [f'0.5.0 相对 0.4.0 有 {smaller} 款变小、{larger} 款变大、{len(apps)-smaller-larger} 款相同。'
+              f'固定 {len(cohort)} 款合计净省 {old-new:,} 字节。两版耗时按相同应用、缓存和轮次配对，'
+              '先取每款应用的中位数，再跨应用取中位数。', '',
+              '| 缓存 | 加快 | 变慢 | 耗时差 | 相对变化 |', '| --- | ---: | ---: | ---: | ---: |']
     for cache, label in CACHES.items():
         deltas = [paired(a, cache, 'sp05', 'sp04') for a in apps]
-        fast = sum(x < 0 for x in deltas)
-        slow = sum(x > 0 for x in deltas)
         relative = median(paired(a, cache, 'sp05', 'sp04', relative=True) for a in apps)
-        lines.append(f'{label}下，0.5.0 相对 0.4.0 有 **{fast} 款加快、{slow} 款变慢**。'
-                     f'同轮耗时差先在每款应用内取中位数，再跨 {len(apps)} 款取中位数，为 **{median(deltas):+.1f} ms**。'
-                     f'同样方法计算的相对耗时变化为 **{relative:+.1%}**。')
-        lines.append('')
-    lines += ['绝对耗时按各方案分别取中位数。「新减旧」按同一轮配对，负值表示新版较快。微小的耗时差仍受设备波动影响。',
-              '', '| 应用 | 冷 Zstd | 冷 0.4.0 | 冷 0.5.0 | 冷新减旧 | 热 Zstd | 热 0.4.0 | 热 0.5.0 | 热新减旧 |',
-              '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |']
-    for a in apps:
-        values = []
-        for cache in CACHES:
-            values.extend(f'{time_ms(a,cache,m):.1f}' for m in METHODS)
-            values.append(f"{paired(a,cache,'sp05','sp04'):+.1f}")
-        lines.append(f"| {a['name']} | " + ' | '.join(values) + ' |')
-    lines += ['', '## 峰值 CPU 和内存', '', *resource_table(apps, METHODS), '',
-              '下表列出每款应用三种方案在冷读、热读共 12 次正式还原中的最高值。', '',
-              '| 应用 | Zstd RSS MiB | 0.4.0 RSS MiB | 0.5.0 RSS MiB | Zstd CPU | 0.4.0 CPU | 0.5.0 CPU |',
-              '| --- | ---: | ---: | ---: | ---: | ---: | ---: |']
-    for a in apps:
-        runs = [[r for c in CACHES for r in formal(a,c,m)] for m in METHODS]
-        nums = [f"{max(r['rss_kib'] for r in g)/1024:.2f}" for g in runs]
-        nums += [f"{max(r['peak_cpu_pct_20ms'] for r in g):.1f}%" for g in runs]
-        lines.append(f"| {a['name']} | " + ' | '.join(nums) + ' |')
-    if preflate:
-        lines += ['', '## 微软 preflate-rs 单次冷读', '',
-                  '同一批签名 APK 和同一台手机。每份成功生成的完整容器冷读还原一次，抖音取前次的首轮正式冷读。'
-                  '同步刷盘另计，CPU 峰值使用 20 ms 窗口。失败项保留在清单中。[补测数据](preflate-once.json)', '',
-                  '| 应用 | preflate-rs MiB | 写完 APK ms | 含刷盘 ms | 峰值 RSS MiB | 峰值 CPU |',
-                  '| --- | ---: | ---: | ---: | ---: | ---: |']
-        for a in apps:
-            r = preflate[a['package']]
-            cells = [a['name'], preflate_size(r)]
-            if r['status'] == 'verified':
-                cpu = r['peak_cpu_pct_20ms']
-                cells += [f"{r['restore_ms']:.1f}", f"{r['synced_ms']:.1f}", f"{r['rss_kib']/1024:.2f}",
-                          f'{cpu:.1f}%' if cpu is not None else '—']
-            else:
-                cells += ['—'] * 4
-            lines.append('| ' + ' | '.join(cells) + ' |')
-    return '\n'.join(lines) + '\n'
+        lines.append(table_row(label, str(sum(x < 0 for x in deltas)), str(sum(x > 0 for x in deltas)),
+                               f'{median(deltas):+.1f} ms', f'{relative:+.1%}'))
+    lines += ['', f'直接 Zstd 与两版 StorePack 共 {36*len(apps)} 次正式还原。'
+              f'{len(temperatures)} 次设备热状态采样均为 0，电池温度 {min(temperatures):.1f}–{max(temperatures):.1f} °C。'
+              '同一应用、同一缓存条件下，每种方案在三个执行位置各出现两次。', '', '## 峰值 CPU 和内存', '',
+              '<details>', '<summary>查看各方案的典型峰值与所有轮次中的最高值</summary>', '',
+              '典型值先在每款应用内取中位数，再对有采样的应用取中位数。单轮最高值取所有有效采样中的最大值。', '',
+              *resource_table(by_app), '</details>', '']
+    return '\n'.join(lines)
 
 
 def verify_cpu(apps, path):
@@ -357,20 +424,21 @@ def main():
         verify_cpu(apps, args.data.with_name('three-way-cpu-slices.json.gz'))
         if preflate:
             verify_preflate_cpu(preflate, args.data.with_name('preflate-once-cpu-slices.json.gz'))
+    by_app = collect_measurements(apps, preflate)
     path = args.check or args.write
     if not path:
-        print(render(apps, preflate))
+        print(render(apps, by_app))
         return
     original = path.read_text()
     content = original
     cohort = [a for a in apps if a['headline']]
-    for name, body in [('summary',intro(cohort)), ('benefits',benefits(cohort)), ('benchmark',render(apps, preflate))]:
+    for name, body in [('summary',intro(cohort)), ('benefits',benefits(cohort)), ('benchmark',render(apps, by_app))]:
         start, end = [f'<!-- android-{name}-{side} -->' for side in ('start','end')]
         before, rest = content.split(start)
         _, after = rest.split(end)
         content = before + start + '\n\n' + body + '\n\n' + end + after
     detail_path = args.data.with_name('three-way.md')
-    detail = details(apps, preflate)
+    detail = details(apps, by_app)
     if args.write:
         path.write_text(content)
         detail_path.write_text(detail)
