@@ -1,12 +1,14 @@
 # StorePack APK
 
+[![StorePack APK 在 20 款 TOP 主流 Android 应用上的下载总量比直接 Zstd 19 再省 8.52%。每 100 MiB 原包的冷读还原多用 135 ms](docs/assets/storepack-apk-poster.webp)](#真机基准)
+
 <!-- android-summary-start -->
 
 StorePack APK 是面向 Android 应用商店全量分发的无损压缩库。服务端利用 APK 内已有的 DEFLATE 结构压缩下载包，客户端还原的文件与原始签名 APK 逐字节一致。
 
 **边下载边还原。** 客户端的流式还原接口直接读取下载流，多个工作线程并行还原已收到的独立分包。接口按原 APK 的字节顺序将结果流式写入目标文件或 Android 安装会话。
 
-在 20 款应用上，0.5.0 的下载总量比原包小 **14.95%**，比直接 Zstd 再小 **8.52%**。按每 100 MiB 原始 APK 折算，真机冷读流式还原比直接 Zstd 多用 **0.135 秒**。
+选取抖音、微信、支付宝、淘宝等 **20 款 TOP 主流 Android 应用**进行实测。StorePack 0.5.0 的下载总量比原包小 **14.95%**，比直接 Zstd 再小 **8.52%**。按每 100 MiB 原始 APK 折算，真机冷读流式还原比直接 Zstd 多用 **0.135 秒**。
 
 <!-- android-summary-end -->
 

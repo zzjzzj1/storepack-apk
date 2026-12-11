@@ -165,13 +165,15 @@ def app_anchor(app):
     return app['package'].lower().replace('.', '-')
 
 
-def intro(apps):
+def intro(apps, *, top_suite=False):
     orig, direct, _, wire = sizes(apps)
+    sample = (f'选取抖音、微信、支付宝、淘宝等 **{len(apps)} 款 TOP 主流 Android 应用**进行实测。'
+              if top_suite else f'在 {len(apps)} 款 Android 应用上实测。')
     return ('StorePack APK 是面向 Android 应用商店全量分发的无损压缩库。服务端利用 APK 内已有的 DEFLATE 结构压缩下载包，'
             '客户端还原的文件与原始签名 APK 逐字节一致。\n\n'
             '**边下载边还原。** 客户端的流式还原接口直接读取下载流，多个工作线程并行还原已收到的独立分包。'
             '接口按原 APK 的字节顺序将结果流式写入目标文件或 Android 安装会话。\n\n'
-            f'在 {len(apps)} 款应用上，0.5.0 的下载总量比原包小 '
+            f'{sample}StorePack 0.5.0 的下载总量比原包小 '
             f'**{(1-wire/orig):.2%}**，比直接 Zstd 再小 **{(1-wire/direct):.2%}**。'
             f'按每 100 MiB 原始 APK 折算，真机冷读流式还原比直接 Zstd 多用 '
             f'**{cold_overhead_per_100_mib(apps):.3f} 秒**。')
@@ -454,7 +456,15 @@ def main():
         return
     original = path.read_text()
     content = original
-    for name, body in [('summary',intro(apps)), ('benefits',benefits(apps)), ('benchmark',render(apps, by_app))]:
+    top_suite = args.data.resolve() == DATA
+    if not top_suite and DATA.is_file():
+        published = selected_apps(json.loads(DATA.read_text())['applications'])
+        top_suite = {app['package'] for app in apps} == {app['package'] for app in published}
+    for name, body in [
+        ('summary', intro(apps, top_suite=top_suite)),
+        ('benefits', benefits(apps)),
+        ('benchmark', render(apps, by_app)),
+    ]:
         start, end = [f'<!-- android-{name}-{side} -->' for side in ('start','end')]
         before, rest = content.split(start)
         _, after = rest.split(end)
