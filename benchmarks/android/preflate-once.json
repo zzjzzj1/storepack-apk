@@ -33,8 +33,8 @@
     "android_decoder": "941cfe902402dc76b0f832d9edc2f02b8edc1447e8f595dfd9b5687c04ffa152",
     "android_douyin_decoder": "325db8fe81c17bbf1dee7d5cd32e8bd6a7ac94a15482938223d387d416a0fbe3"
   },
-  "verified": 16,
-  "new_verified": 15,
+  "verified": 15,
+  "new_verified": 14,
   "applications": [
     {
       "origin": "single cold run",
@@ -649,42 +649,6 @@
       "source_sha256": "a42639bc248745957166fe1f4d2345f64c2d3e10f9073204046a6f960083cd22",
       "wire_bytes": 191531900,
       "wire_sha256": "beacb728b4aa99f33d891390dd3077c48453c39f0a61b94718885be8413d1d3e",
-      "status": "verified",
-      "encoder_input": "whole-file"
-    },
-    {
-      "origin": "single cold run",
-      "reference": "installed signed base APK",
-      "thermal": {
-        "before": {
-          "thermal_status": 0,
-          "battery_c": 32.0
-        },
-        "after": {
-          "thermal_status": 0,
-          "battery_c": 32.0
-        }
-      },
-      "peak_cpu_pct_20ms": 100.0,
-      "byte_compared": true,
-      "resident_pages": 0,
-      "total_pages": 5485,
-      "pid": 24467,
-      "boot_start_ns": 840299217475208,
-      "boot_end_ns": 840300470955747,
-      "restore_ms": 1253.468,
-      "synced_ms": 1275.944,
-      "output_bytes": 37648236,
-      "rss_kib": 80460,
-      "id": "app-33",
-      "name": "亚马逊购物（中国版）",
-      "package": "cn.amazon.mShop.android",
-      "version": "31.25.1.600",
-      "headline": false,
-      "original_bytes": 37648236,
-      "source_sha256": "a830b3cb29333e38b148d62ebbc2a881c8a760925a7de4e2cf9af6b9ef5a69ee",
-      "wire_bytes": 22465243,
-      "wire_sha256": "ed5aeccbeb6454706310d010d583834df51103eb01331902ef79023fad688a34",
       "status": "verified",
       "encoder_input": "whole-file"
     }

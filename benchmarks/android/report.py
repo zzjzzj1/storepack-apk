@@ -16,6 +16,10 @@ LABELS = {**METHODS, 'preflate': 'preflate-rs + Zstd 19'}
 CACHES = {'cold': '冷读', 'warm': '热读'}
 
 
+def selected_apps(entries):
+    return [entry for entry in entries if entry.get('headline', True)]
+
+
 def validate(apps):
     if not apps or len({a['package'] for a in apps}) != len(apps):
         raise ValueError('Expected distinct signed APKs')
@@ -85,6 +89,10 @@ def cold_seconds_per_100_mib(apps, codec):
     original_mib = sum(app['original_bytes'] for app in apps) / MIB
     seconds = sum(time_ms(app, 'cold', codec) for app in apps) / 1000
     return seconds * 100 / original_mib
+
+
+def cold_overhead_per_100_mib(apps):
+    return cold_seconds_per_100_mib(apps, 'sp05') - cold_seconds_per_100_mib(apps, 'zstd')
 
 
 def sizes(apps):
@@ -158,16 +166,15 @@ def app_anchor(app):
 
 
 def intro(apps):
-    cohort = [app for app in apps if app['headline']]
-    orig, direct, _, wire = sizes(cohort)
+    orig, direct, _, wire = sizes(apps)
     return ('StorePack APK 是面向 Android 应用商店全量分发的无损压缩库。服务端利用 APK 内已有的 DEFLATE 结构压缩下载包，'
             '客户端还原的文件与原始签名 APK 逐字节一致。\n\n'
             '**边下载边还原。** 客户端的流式还原接口直接读取下载流，多个工作线程并行还原已收到的独立分包。'
             '接口按原 APK 的字节顺序将结果流式写入目标文件或 Android 安装会话。\n\n'
-            f'在 {len(cohort)} 款应用上，0.5.0 的下载总量比原包小 '
+            f'在 {len(apps)} 款应用上，0.5.0 的下载总量比原包小 '
             f'**{(1-wire/orig):.2%}**，比直接 Zstd 再小 **{(1-wire/direct):.2%}**。'
-            f'在全部 {len(apps)} 款应用的真机冷读测试中，流式还原相对直接 Zstd 的额外耗时中位数为 '
-            f'**{paired_overhead_ms(apps, "cold")/1000:.3f} 秒**。')
+            f'按每 100 MiB 原始 APK 折算，真机冷读流式还原比直接 Zstd 多用 '
+            f'**{cold_overhead_per_100_mib(apps):.3f} 秒**。')
 
 
 def benefits(cohort):
@@ -234,14 +241,12 @@ def overview_table(packages, methods, by_app, original):
 
 
 def render(apps, by_app):
-    cohort = [a for a in apps if a['headline']]
-    original, direct, _, wire = sizes(cohort)
-    fixed = tuple(a['package'] for a in cohort)
+    original, direct, _, wire = sizes(apps)
+    fixed = tuple(a['package'] for a in apps)
     original_bytes = {a['package']: a['original_bytes'] for a in apps}
-    extra_s = cold_seconds_per_100_mib(cohort, 'sp05') - cold_seconds_per_100_mib(cohort, 'zstd')
-    lines = [f'**固定 {len(cohort)} 款应用。** 每款下载一次，StorePack 0.5.0 相比直接 Zstd 共少传 '
+    lines = [f'**固定 {len(apps)} 款应用。** 每款下载一次，StorePack 0.5.0 相比直接 Zstd 共少传 '
              f'**{(direct-wire)/MIB:,.2f} MiB（{1-wire/direct:.2%}）**。按每 100 MiB 原始 APK 折算，'
-             f'真机冷读还原比直接 Zstd 多用 **{extra_s:.3f} 秒**。', '']
+             f'真机冷读还原比直接 Zstd 多用 **{cold_overhead_per_100_mib(apps):.3f} 秒**。', '']
 
     # Group by exact APK identities. A new comparison on a subset must not change the fixed cohort.
     groups = {}
@@ -269,9 +274,6 @@ def render(apps, by_app):
                      '直接 Zstd 和 StorePack 各取每款六轮中位数。')
     else:
         lines.append('直接 Zstd 和 StorePack 各取每款六轮中位数。')
-    separate = '、'.join(a['name'] for a in apps if not a['headline'])
-    if separate:
-        lines[-1] += f'{separate}单列在逐应用报告中。'
     lines[-1] += '下载量和还原耗时各自求和，再按同一组原始 APK 的总字节数折算。冷读耗时计至写完 APK。'
     return '\n'.join(lines)
 
@@ -344,8 +346,7 @@ def resource_table(by_app):
 
 
 def details(apps, by_app):
-    cohort = [a for a in apps if a['headline']]
-    original, direct, old, new = sizes(cohort)
+    original, direct, old, new = sizes(apps)
     temperatures = [s['battery_c'] for a in apps for s in a['thermal']]
     lines = ['# Android 真机逐应用对比', '',
              '同一台 REDMI K80 Ultra（Android 17、ARM64），同一批已签名的 base APK，Zstd 1.5.7、等级 19。'
@@ -367,19 +368,15 @@ def details(apps, by_app):
         lines.extend(app_tables(app, by_app[app['package']]))
 
     lines += ['## 汇总与版本回归', '',
-              f'固定 {len(cohort)} 款各分发一次，原包共 {original/MIB:,.2f} MiB，直接 Zstd 为 {direct/MIB:,.2f} MiB，'
+              f'固定 {len(apps)} 款各分发一次，原包共 {original/MIB:,.2f} MiB，直接 Zstd 为 {direct/MIB:,.2f} MiB，'
               f'StorePack 0.5.0 为 {new/MIB:,.2f} MiB。', '',
               f'全部 {len(apps)} 款的真机测试先计算 0.5.0 与直接 Zstd 在同一轮的耗时差，再在每款应用内和各应用间依次取中位数。'
               f'额外还原耗时为 **冷读 {paired_overhead_ms(apps, "cold"):.0f} ms**、'
-              f'**热读 {paired_overhead_ms(apps, "warm"):.0f} ms**。']
-    if len(cohort) != len(apps):
-        lines[-1] += (f'只取固定 {len(cohort)} 款时，同样计算得到冷读 {paired_overhead_ms(cohort, "cold"):.0f} ms、'
-                      f'热读 {paired_overhead_ms(cohort, "warm"):.0f} ms。')
-    lines.append('')
+              f'**热读 {paired_overhead_ms(apps, "warm"):.0f} ms**。', '']
     smaller = sum(a['sp05_bytes'] < a['sp04_bytes'] for a in apps)
     larger = sum(a['sp05_bytes'] > a['sp04_bytes'] for a in apps)
     lines += [f'0.5.0 相对 0.4.0 有 {smaller} 款变小、{larger} 款变大、{len(apps)-smaller-larger} 款相同。'
-              f'固定 {len(cohort)} 款合计净省 {old-new:,} 字节。两版耗时按相同应用、缓存和轮次配对，'
+              f'固定 {len(apps)} 款合计净省 {old-new:,} 字节。两版耗时按相同应用、缓存和轮次配对，'
               '先取每款应用的中位数，再跨应用取中位数。', '',
               '| 缓存 | 加快 | 变慢 | 耗时差 | 相对变化 |', '| --- | ---: | ---: | ---: | ---: |']
     for cache, label in CACHES.items():
@@ -439,12 +436,15 @@ def main():
     parser.add_argument('--verify-cpu', action='store_true')
     args = parser.parse_args()
     baseline = json.loads(args.data.read_text())
-    apps = baseline['applications']
-    validate(apps)
+    recorded = baseline['applications']
+    validate(recorded)
+    apps = selected_apps(recorded)
+    if not apps:
+        parser.error('no applications selected for the benchmark')
     supplemental = args.data.with_name('preflate-once.json')
     preflate = load_preflate(supplemental, baseline) if supplemental.is_file() or args.data.resolve() == DATA else None
     if args.verify_cpu:
-        verify_cpu(apps, args.data.with_name('three-way-cpu-slices.json.gz'))
+        verify_cpu(recorded, args.data.with_name('three-way-cpu-slices.json.gz'))
         if preflate:
             verify_preflate_cpu(preflate, args.data.with_name('preflate-once-cpu-slices.json.gz'))
     by_app = collect_measurements(apps, preflate)
@@ -454,8 +454,7 @@ def main():
         return
     original = path.read_text()
     content = original
-    cohort = [a for a in apps if a['headline']]
-    for name, body in [('summary',intro(apps)), ('benefits',benefits(cohort)), ('benchmark',render(apps, by_app))]:
+    for name, body in [('summary',intro(apps)), ('benefits',benefits(apps)), ('benchmark',render(apps, by_app))]:
         start, end = [f'<!-- android-{name}-{side} -->' for side in ('start','end')]
         before, rest = content.split(start)
         _, after = rest.split(end)

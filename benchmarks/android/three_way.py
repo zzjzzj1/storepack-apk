@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 from profile_metrics import occupancy, require, sched_slices
-from report import validate
+from report import selected_apps, validate
 
 METHODS = ('zstd', 'sp04', 'sp05')
 HERE = Path(__file__).resolve().parent
@@ -197,7 +197,7 @@ def main():
     args = parser.parse_args()
     work = args.work.resolve()
     work.mkdir(parents=True, exist_ok=True)
-    entries = json.loads(args.manifest.read_text())
+    entries = selected_apps(json.loads(args.manifest.read_text()))
     ids = [entry['id'] for entry in entries]
     if (not ids or len(ids) != len(set(ids))
             or not all(re.fullmatch(r'[a-zA-Z0-9_-]+', name) for name in ids)):
@@ -259,11 +259,12 @@ def main():
             previous = json.loads((folder/'results.json').read_text())
             validate([previous])
             if (previous['input_sha256'] != hashes or previous['package'] != entry['package']
-                    or previous['headline'] != entry['headline']):
+                    or previous.get('headline', True) != entry.get('headline', True)):
                 raise ValueError(f'{name} inputs or cohort changed since the saved run')
             log(f"{num}/{len(entries)}  {entry['name']}  读取已核验的整组结果")
             continue
-        app = {key:entry[key] for key in ('id','name','package','version','headline')}
+        app = {key:entry[key] for key in ('id','name','package','version')}
+        app['headline'] = entry.get('headline', True)
         app['original_bytes'] = local['source'].stat().st_size
         with local['sp05'].open('rb') as wire:
             app['format'] = wire.read(8).decode('ascii')

@@ -2071,34 +2071,6 @@
           }
         }
       }
-    },
-    {
-      "name": "亚马逊购物（中国版）",
-      "package": "cn.amazon.mShop.android",
-      "version": "31.25.1.600",
-      "format": "v4",
-      "default": {
-        "wire_bytes": 23868659,
-        "wire_sha256": "b04253025b42e0aeff8914583108fb220ba5790e5eb4309cde00059bfdf95671",
-        "output_bytes": 37648236,
-        "states": [
-          "state start   temperature: 368 Thermal Status: 0",
-          "state end   temperature: 368 Thermal Status: 0"
-        ],
-        "trials": [
-          {
-            "round": 0,
-            "scheduler": "after",
-            "resident_pages": 5828,
-            "total_pages": 5828,
-            "restore_ms": 77.183,
-            "synced_ms": 109.118,
-            "rss_kib": 32052,
-            "process_cpu_ns": 173129227,
-            "verified": true
-          }
-        ]
-      }
     }
   ],
   "mac_correctness": [
@@ -2391,15 +2363,6 @@
       "verified": true
     },
     {
-      "app": "app-33",
-      "kind": "default",
-      "threads": 4,
-      "input": "file",
-      "output_bytes": 37648236,
-      "rss_bytes": 32538624,
-      "verified": true
-    },
-    {
       "app": "stress2g",
       "kind": "true",
       "threads": 4,
@@ -2501,7 +2464,7 @@
     "false": 19934
   },
   "total_verified_restores": {
-    "android": 141,
-    "mac": 37
+    "android": 140,
+    "mac": 36
   }
 }

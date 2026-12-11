@@ -2,11 +2,11 @@
 
 同一台 REDMI K80 Ultra（Android 17、ARM64），同一批已签名的 base APK，Zstd 1.5.7、等级 19。直接 Zstd 与两版 StorePack 均顺序写入 APK，每款冷、热各测六轮，表中耗时与峰值内存取各自中位数。StorePack 0.5.0 使用默认 4 线程、40 MiB 共享预算，0.4.0 使用 4 线程、32 MiB。[首页总览](../../README.md#真机基准) · [测量方法与逐轮记录](README.md)
 
-preflate-rs 逐字节还原 16/21 款，每款冷读一次，其中 14 款有完整 CPU 调度记录。失败项标明阶段，未测的热读和缺失的 CPU 采样以「—」表示。[补测数据](preflate-once.json)
+preflate-rs 逐字节还原 15/20 款，每款冷读一次，其中 13 款有完整 CPU 调度记录。失败项标明阶段，未测的热读和缺失的 CPU 采样以「—」表示。[补测数据](preflate-once.json)
 
 ## 逐应用结果
 
-[WPS Office](#cn-wps-moffice_eng) · [唯品会](#com-achievo-vipshop) · [钉钉](#com-alibaba-android-rimet) · [百度地图](#com-baidu-baidumap) · [番茄小说](#com-dragon-read) · [支付宝](#com-eg-android-alipaygphone) · [京东](#com-jingdong-app-mall) · [网易云音乐](#com-netease-cloudmusic) · [美团外卖](#com-sankuai-meituan-takeoutnew) · [美团](#com-sankuai-meituan) · [微博](#com-sina-weibo) · [快手](#com-smile-gifmaker) · [今日头条](#com-ss-android-article-news) · [抖音](#com-ss-android-ugc-aweme) · [淘宝](#com-taobao-taobao) · [微信](#com-tencent-mm) · [QQ](#com-tencent-mobileqq) · [QQ 浏览器](#com-tencent-mtt) · [喜马拉雅](#com-ximalaya-ting-android) · [哔哩哔哩](#tv-danmaku-bili) · [亚马逊购物（中国版）](#cn-amazon-mshop-android)
+[WPS Office](#cn-wps-moffice_eng) · [唯品会](#com-achievo-vipshop) · [钉钉](#com-alibaba-android-rimet) · [百度地图](#com-baidu-baidumap) · [番茄小说](#com-dragon-read) · [支付宝](#com-eg-android-alipaygphone) · [京东](#com-jingdong-app-mall) · [网易云音乐](#com-netease-cloudmusic) · [美团外卖](#com-sankuai-meituan-takeoutnew) · [美团](#com-sankuai-meituan) · [微博](#com-sina-weibo) · [快手](#com-smile-gifmaker) · [今日头条](#com-ss-android-article-news) · [抖音](#com-ss-android-ugc-aweme) · [淘宝](#com-taobao-taobao) · [微信](#com-tencent-mm) · [QQ](#com-tencent-mobileqq) · [QQ 浏览器](#com-tencent-mtt) · [喜马拉雅](#com-ximalaya-ting-android) · [哔哩哔哩](#tv-danmaku-bili)
 
 冷读还原计至写完 APK，含刷盘耗时包括同步落盘和关闭文件。峰值内存为进程 RSS 高水位。峰值 CPU 取连续 20 ms 内所有线程的最高总占用，100% 对应一个逻辑核。单轮最高值覆盖该方案实测的冷、热轮次。
 
@@ -620,51 +620,20 @@ preflate-rs 逐字节还原 16/21 款，每款冷读一次，其中 14 款有完
 
 </details>
 
-<a name="cn-amazon-mshop-android"></a>
-
-### 亚马逊购物（中国版） 31.25.1.600 · 原包 35.90 MiB
-
-| 方案 | 下载大小 | 冷读还原 | 冷读峰值内存 |
-| --- | ---: | ---: | ---: |
-| 直接 Zstd 19 | 23.42 MiB | 89 ms | **10.80 MiB** |
-| StorePack 0.5.0 | 22.76 MiB | **82 ms** | 34.95 MiB |
-| preflate-rs + Zstd 19 | **21.42 MiB** | 1,253 ms | 78.57 MiB |
-
-<details>
-<summary>热读、峰值 CPU、含刷盘耗时与 0.4.0 对照</summary>
-
-0.4.0 的下载大小为 22.763 MiB，0.5.0 为 22.763 MiB（v4），差值为 +0.00 KiB。同轮配对的新版减旧版还原耗时差为冷读 -18.3 ms、热读 -5.8 ms。
-
-| 方案 | 冷读还原 ms | 热读还原 ms | 冷读含刷盘 ms | 热读含刷盘 ms |
-| --- | ---: | ---: | ---: | ---: |
-| 直接 Zstd 19 | 89.1 | 71.6 | 119.0 | 101.7 |
-| StorePack 0.4.0 | 98.6 | 88.3 | 130.5 | 116.6 |
-| StorePack 0.5.0 | 81.6 | 80.9 | 111.1 | 110.1 |
-| preflate-rs + Zstd 19 | 1,253.5 | — | 1,275.9 | — |
-
-| 方案 | 冷读峰值 CPU | 热读峰值 CPU | 单轮最高 CPU | 单轮最高内存 |
-| --- | ---: | ---: | ---: | ---: |
-| 直接 Zstd 19 | 100.0% | 100.0% | 100.0% | 11.04 MiB |
-| StorePack 0.4.0 | 365.7% | 349.5% | 378.1% | 30.88 MiB |
-| StorePack 0.5.0 | 419.5% | 409.3% | 429.5% | 35.53 MiB |
-| preflate-rs + Zstd 19 | 100.0% | — | 100.0% | 78.57 MiB |
-
-</details>
-
 ## 汇总与版本回归
 
 固定 20 款各分发一次，原包共 3,777.17 MiB，直接 Zstd 为 3,511.60 MiB，StorePack 0.5.0 为 3,212.49 MiB。
 
-全部 21 款的真机测试先计算 0.5.0 与直接 Zstd 在同一轮的耗时差，再在每款应用内和各应用间依次取中位数。额外还原耗时为 **冷读 224 ms**、**热读 281 ms**。只取固定 20 款时，同样计算得到冷读 242 ms、热读 287 ms。
+全部 20 款的真机测试先计算 0.5.0 与直接 Zstd 在同一轮的耗时差，再在每款应用内和各应用间依次取中位数。额外还原耗时为 **冷读 242 ms**、**热读 287 ms**。
 
-0.5.0 相对 0.4.0 有 4 款变小、5 款变大、12 款相同。固定 20 款合计净省 157,961 字节。两版耗时按相同应用、缓存和轮次配对，先取每款应用的中位数，再跨应用取中位数。
+0.5.0 相对 0.4.0 有 4 款变小、5 款变大、11 款相同。固定 20 款合计净省 157,961 字节。两版耗时按相同应用、缓存和轮次配对，先取每款应用的中位数，再跨应用取中位数。
 
 | 缓存 | 加快 | 变慢 | 耗时差 | 相对变化 |
 | --- | ---: | ---: | ---: | ---: |
-| 冷读 | 21 | 0 | -56.9 ms | -11.0% |
-| 热读 | 21 | 0 | -57.9 ms | -10.0% |
+| 冷读 | 20 | 0 | -63.1 ms | -10.9% |
+| 热读 | 20 | 0 | -61.8 ms | -10.0% |
 
-直接 Zstd 与两版 StorePack 共 756 次正式还原。168 次设备热状态采样均为 0，电池温度 32.2–38.6 °C。同一应用、同一缓存条件下，每种方案在三个执行位置各出现两次。
+直接 Zstd 与两版 StorePack 共 720 次正式还原。160 次设备热状态采样均为 0，电池温度 32.2–38.6 °C。同一应用、同一缓存条件下，每种方案在三个执行位置各出现两次。
 
 ## 峰值 CPU 和内存
 
@@ -677,17 +646,17 @@ preflate-rs 逐字节还原 16/21 款，每款冷读一次，其中 14 款有完
 
 | 方案 | 典型峰值 CPU | 单轮最高 CPU | 典型峰值内存 | 单轮最高内存 |
 | --- | ---: | ---: | ---: | ---: |
-| 直接 Zstd 19 | 100.0% | 100.0% | 10.66 MiB | 11.04 MiB |
-| StorePack 0.4.0 | 459.9% | 497.7% | 29.47 MiB | 32.57 MiB |
-| StorePack 0.5.0 | 483.0% | 498.1% | 35.16 MiB | 40.35 MiB |
-| preflate-rs + Zstd 19 | 100.0% | 321.7% | 268.92 MiB | 335.68 MiB |
+| 直接 Zstd 19 | 100.0% | 100.0% | 10.66 MiB | 10.91 MiB |
+| StorePack 0.4.0 | 459.9% | 497.7% | 29.38 MiB | 32.57 MiB |
+| StorePack 0.5.0 | 483.4% | 498.1% | 35.18 MiB | 40.35 MiB |
+| preflate-rs + Zstd 19 | 100.0% | 321.7% | 269.56 MiB | 335.68 MiB |
 
 **热读**
 
 | 方案 | 典型峰值 CPU | 单轮最高 CPU | 典型峰值内存 | 单轮最高内存 |
 | --- | ---: | ---: | ---: | ---: |
 | 直接 Zstd 19 | 100.0% | 100.0% | 10.78 MiB | 11.12 MiB |
-| StorePack 0.4.0 | 452.3% | 492.5% | 29.58 MiB | 32.89 MiB |
-| StorePack 0.5.0 | 477.9% | 497.1% | 35.66 MiB | 41.90 MiB |
+| StorePack 0.4.0 | 453.3% | 492.5% | 29.62 MiB | 32.89 MiB |
+| StorePack 0.5.0 | 478.4% | 497.1% | 35.67 MiB | 41.90 MiB |
 
 </details>
