@@ -77,6 +77,16 @@ def paired(app, cache, codec, baseline, *, relative=False):
     return median(deltas)
 
 
+def paired_overhead_ms(apps, cache):
+    return median(paired(app, cache, 'sp05', 'zstd') for app in apps)
+
+
+def cold_seconds_per_100_mib(apps, codec):
+    original_mib = sum(app['original_bytes'] for app in apps) / MIB
+    seconds = sum(time_ms(app, 'cold', codec) for app in apps) / 1000
+    return seconds * 100 / original_mib
+
+
 def sizes(apps):
     return [sum(a[k] for a in apps) for k in ('original_bytes', 'zstd_bytes', 'sp04_bytes', 'sp05_bytes')]
 
@@ -147,16 +157,17 @@ def app_anchor(app):
     return app['package'].lower().replace('.', '-')
 
 
-def intro(cohort):
+def intro(apps):
+    cohort = [app for app in apps if app['headline']]
     orig, direct, _, wire = sizes(cohort)
-    delta = median(paired(a,'cold','sp05','zstd') for a in cohort)/1000
     return ('StorePack APK 是面向 Android 应用商店全量分发的无损压缩库。服务端利用 APK 内已有的 DEFLATE 结构压缩下载包，'
             '客户端还原的文件与原始签名 APK 逐字节一致。\n\n'
             '**边下载边还原。** 客户端的流式还原接口直接读取下载流，多个工作线程并行还原已收到的独立分包。'
             '接口按原 APK 的字节顺序将结果流式写入目标文件或 Android 安装会话。\n\n'
             f'在 {len(cohort)} 款应用上，0.5.0 的下载总量比原包小 '
             f'**{(1-wire/orig):.2%}**，比直接 Zstd 再小 **{(1-wire/direct):.2%}**。'
-            f'真机冷读时，相对直接 Zstd 的额外还原耗时中位数为 **{delta:.2f} 秒**。')
+            f'在全部 {len(apps)} 款应用的真机冷读测试中，流式还原相对直接 Zstd 的额外耗时中位数为 '
+            f'**{paired_overhead_ms(apps, "cold")/1000:.3f} 秒**。')
 
 
 def benefits(cohort):
@@ -182,8 +193,7 @@ def benefits(cohort):
         bandwidth_cost = avg_mbps * 2 * .48 * 365
         lines.append(f'| {baseline} | {saved:.2f} MiB | {installs*saved:.1f} MiB | '
                      f'{annual_mib/2**30:.2f} PiB | **{traffic_cost/1e4:,.0f} 万元** | **{bandwidth_cost/1e4:,.0f} 万元** |')
-    direct_s, wire_s = [sum(time_ms(a,'cold',codec) for a in cohort)*100*MIB/orig/1000
-                        for codec in ('zstd','sp05')]
+    direct_s, wire_s = [cold_seconds_per_100_mib(cohort, codec) for codec in ('zstd', 'sp05')]
     lines.extend(['', '**这是只计新增设备的保守估算。** 存量手机上的新装、重装、全量升级，以及差分升级回退到全量包，'
                   '都会增加可节省的流量。覆盖这些场景后，商店的实际收益可以远高于表中数值。'
                   '按流量计费时，在包大小、压缩比例和单价相同的条件下，完整 APK 下载量翻倍，节省的费用也翻倍。', '',
@@ -228,10 +238,10 @@ def render(apps, by_app):
     original, direct, _, wire = sizes(cohort)
     fixed = tuple(a['package'] for a in cohort)
     original_bytes = {a['package']: a['original_bytes'] for a in apps}
-    delta = median(paired(a, 'cold', 'sp05', 'zstd') for a in cohort)
+    extra_s = cold_seconds_per_100_mib(cohort, 'sp05') - cold_seconds_per_100_mib(cohort, 'zstd')
     lines = [f'**固定 {len(cohort)} 款应用。** 每款下载一次，StorePack 0.5.0 相比直接 Zstd 共少传 '
-             f'**{(direct-wire)/MIB:,.2f} MiB（{1-wire/direct:.2%}）**。同一应用、同一轮配对比较，'
-             f'冷读额外还原耗时的中位数为 **{delta/1000:.2f} 秒**。', '']
+             f'**{(direct-wire)/MIB:,.2f} MiB（{1-wire/direct:.2%}）**。按每 100 MiB 原始 APK 折算，'
+             f'真机冷读还原比直接 Zstd 多用 **{extra_s:.3f} 秒**。', '']
 
     # Group by exact APK identities. A new comparison on a subset must not change the fixed cohort.
     groups = {}
@@ -358,9 +368,14 @@ def details(apps, by_app):
 
     lines += ['## 汇总与版本回归', '',
               f'固定 {len(cohort)} 款各分发一次，原包共 {original/MIB:,.2f} MiB，直接 Zstd 为 {direct/MIB:,.2f} MiB，'
-              f'StorePack 0.5.0 为 {new/MIB:,.2f} MiB。0.5.0 相对直接 Zstd 的同轮额外耗时中位数为'
-              f'冷读 {median(paired(a, "cold", "sp05", "zstd") for a in cohort):.0f} ms、'
-              f'热读 {median(paired(a, "warm", "sp05", "zstd") for a in cohort):.0f} ms。', '']
+              f'StorePack 0.5.0 为 {new/MIB:,.2f} MiB。', '',
+              f'全部 {len(apps)} 款的真机测试先计算 0.5.0 与直接 Zstd 在同一轮的耗时差，再在每款应用内和各应用间依次取中位数。'
+              f'额外还原耗时为 **冷读 {paired_overhead_ms(apps, "cold"):.0f} ms**、'
+              f'**热读 {paired_overhead_ms(apps, "warm"):.0f} ms**。']
+    if len(cohort) != len(apps):
+        lines[-1] += (f'只取固定 {len(cohort)} 款时，同样计算得到冷读 {paired_overhead_ms(cohort, "cold"):.0f} ms、'
+                      f'热读 {paired_overhead_ms(cohort, "warm"):.0f} ms。')
+    lines.append('')
     smaller = sum(a['sp05_bytes'] < a['sp04_bytes'] for a in apps)
     larger = sum(a['sp05_bytes'] > a['sp04_bytes'] for a in apps)
     lines += [f'0.5.0 相对 0.4.0 有 {smaller} 款变小、{larger} 款变大、{len(apps)-smaller-larger} 款相同。'
@@ -440,7 +455,7 @@ def main():
     original = path.read_text()
     content = original
     cohort = [a for a in apps if a['headline']]
-    for name, body in [('summary',intro(cohort)), ('benefits',benefits(cohort)), ('benchmark',render(apps, by_app))]:
+    for name, body in [('summary',intro(apps)), ('benefits',benefits(cohort)), ('benchmark',render(apps, by_app))]:
         start, end = [f'<!-- android-{name}-{side} -->' for side in ('start','end')]
         before, rest = content.split(start)
         _, after = rest.split(end)
