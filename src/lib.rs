@@ -4,11 +4,14 @@
 mod bytes;
 mod deflate;
 mod ffi;
+#[cfg(unix)]
+mod file_restore;
 mod format;
 mod global;
 mod huffman;
 mod packet;
 mod packet_encode;
+mod stored;
 mod tokens;
 mod zip;
 
@@ -23,6 +26,24 @@ use std::{
 pub struct Codec {
     pool: rayon::ThreadPool,
     stream_budget: usize,
+}
+
+/// Server-side choices. The number of decoding workers is chosen by the client.
+#[derive(Debug, Clone, Copy)]
+pub struct PackOptions {
+    pub level: i32,
+    /// Split ZIP STORED entries larger than 8 MiB at 32 MiB boundaries.
+    /// With false, each such entry uses a single Zstd frame.
+    pub chunk_stored: bool,
+}
+
+impl Default for PackOptions {
+    fn default() -> Self {
+        Self {
+            level: 19,
+            chunk_stored: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -42,14 +63,22 @@ pub struct RestoreProfile {
 }
 
 impl Codec {
-    /// A zero thread count selects Rayon's automatic pool size.
+    /// A zero thread count selects four workers. The default restore budget is 40 MiB.
     pub fn new(threads: usize) -> io::Result<Self> {
         Self::with_stream_budget(threads, packet::DEFAULT_BUDGET)
     }
-    /// Limit in-flight v4 compressed, decoded and output buffers per stream, in bytes.
-    /// The default 32 MiB accepts all v4 packets. Smaller limits reject a
-    /// packet before allocation if its working set cannot fit.
+    /// Create a server-side encoder pool. Zero lets Rayon select the worker count.
+    pub fn for_packing(threads: usize) -> io::Result<Self> {
+        Self::build(threads, packet::DEFAULT_BUDGET)
+    }
+    /// Limit shared in-flight packet buffers in bytes. A STORED frame uses
+    /// 256 KiB of I/O buffers plus its Zstd window (at most 128 MiB).
+    /// File restore also accounts for windows when scheduling concurrent jobs.
     pub fn with_stream_budget(threads: usize, stream_budget: usize) -> io::Result<Self> {
+        Self::build(if threads == 0 { 4 } else { threads }, stream_budget)
+    }
+
+    fn build(threads: usize, stream_budget: usize) -> io::Result<Self> {
         if stream_budget == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -69,20 +98,36 @@ impl Codec {
         self.pool.current_num_threads()
     }
 
-    /// Transform unencrypted ZIP DEFLATE payloads. Preserve other ranges verbatim.
+    /// Pack using the default STORED policy and the supplied Zstd level.
     pub fn pack(&self, apk: &[u8], level: i32) -> Result<(Vec<u8>, PackStats)> {
-        if !zstd::compression_level_range().contains(&level) {
+        self.pack_with_options(
+            apk,
+            PackOptions {
+                level,
+                ..PackOptions::default()
+            },
+        )
+    }
+
+    /// Compress large ZIP STORED payloads in independent 32 MiB frames (true)
+    /// or one continuous Zstd frame per entry (false).
+    pub fn pack_with_options(
+        &self,
+        apk: &[u8],
+        options: PackOptions,
+    ) -> Result<(Vec<u8>, PackStats)> {
+        if !zstd::compression_level_range().contains(&options.level) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "unsupported Zstd level",
             ));
         }
-        packet_encode::pack(apk, level, &self.pool)
+        packet_encode::pack(apk, options.level, options.chunk_stored, &self.pool)
     }
 
     /// Inflate the columns and replay groups into disjoint APK slices.
     pub fn restore(&self, wire: &[u8], max_apk_bytes: usize) -> Result<Vec<u8>> {
-        if wire.starts_with(packet::MAGIC) {
+        if packet::version(wire).is_some() {
             let archive = packet::Archive::parse(wire, max_apk_bytes)?;
             let mut out = vec![0; archive.size];
             archive.restore_into(&self.pool, &mut out)?;
@@ -97,7 +142,7 @@ impl Codec {
     /// Use an existing output allocation or a writable memory map. On error the
     /// buffer may be partially written and must not be published.
     pub fn restore_into(&self, wire: &[u8], destination: &mut [u8]) -> Result<()> {
-        if wire.starts_with(packet::MAGIC) {
+        if packet::version(wire).is_some() {
             return packet::Archive::parse(wire, destination.len())?
                 .restore_into(&self.pool, destination);
         }
@@ -138,7 +183,7 @@ impl Codec {
         Ok((zstd, start.elapsed()))
     }
 
-    /// Restore in order, from any reader to any writer. V4 uses bounded packet
+    /// Restore in order, from any reader to any writer. V4 and v5 use bounded I/O
     /// buffers and no scratch file. The caller retains a partial destination
     /// on error; the CLI renames its output only on success.
     pub fn restore_stream(
@@ -149,9 +194,10 @@ impl Codec {
     ) -> Result<usize> {
         let mut magic = [0; 8];
         source.read_exact(&mut magic)?;
-        if &magic == packet::MAGIC {
+        if let Some(version) = packet::version(&magic) {
             return packet::restore_stream(
                 &self.pool,
+                version,
                 source,
                 destination,
                 max_apk_bytes,
@@ -202,7 +248,7 @@ impl Codec {
         wire: &[u8],
         max_apk_bytes: usize,
     ) -> Result<(Vec<u8>, RestoreProfile)> {
-        if wire.starts_with(packet::MAGIC) {
+        if packet::version(wire).is_some() {
             return packet::Archive::parse(wire, max_apk_bytes)?.profiled(&self.pool);
         }
         let archive = Archive::parse(wire, max_apk_bytes)?;
@@ -240,5 +286,24 @@ fn require_eof(source: &mut impl io::Read) -> Result<()> {
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(e),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Codec;
+
+    #[test]
+    fn restore_defaults_and_explicit_limits() {
+        let defaults = Codec::new(0).unwrap();
+        assert_eq!(defaults.threads(), 4);
+        assert_eq!(defaults.stream_budget, 40 << 20);
+
+        let custom = Codec::with_stream_budget(2, 16 << 20).unwrap();
+        assert_eq!(custom.threads(), 2);
+        assert_eq!(custom.stream_budget, 16 << 20);
+        assert_eq!(Codec::with_stream_budget(0, 16 << 20).unwrap().threads(), 4);
+        assert!(Codec::with_stream_budget(4, 0).is_err());
+        assert_eq!(Codec::for_packing(2).unwrap().threads(), 2);
     }
 }

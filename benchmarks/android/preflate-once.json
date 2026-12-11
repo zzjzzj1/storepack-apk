@@ -1,0 +1,692 @@
+{
+  "schema": 1,
+  "date": "2026-12-11",
+  "device": {
+    "model": "REDMI K80 Ultra",
+    "android": "17",
+    "soc": "MT6991",
+    "abi": "arm64-v8a"
+  },
+  "codec": "Microsoft preflate-rs",
+  "version": "0.8.0",
+  "upstream_commit": "4c1c8332eac4dd2b19fbd083907cab080cb017de",
+  "zstd_version": "1.5.7",
+  "level": 19,
+  "cold_trials": 1,
+  "warmup_trials": 0,
+  "configuration": {
+    "encoder": "upstream preflate-container v3; default features, WebP and Lepton JPEG",
+    "compression_effort_limit": null,
+    "total_plain_text_limit": "u64::MAX",
+    "validate_compression": true,
+    "max_chain_length": 4096,
+    "reader_fallback": "use buffered-reader input once if whole-file input fails; keep configuration and level",
+    "decoder": "RecreateContainerProcessor::new(default.chunk_plain_text_limit), 128 KiB sequential input/output buffers, output compared with signed original",
+    "rss": "process VmHWM in KiB",
+    "cpu": "process peak scheduler occupancy over any contiguous 20 ms of timed restore; null if unavailable",
+    "timing": "single cold input (mincore=0); opening inputs through final write and decoder drop; sync and close recorded separately; no ADB, cache preparation or cmp in timer",
+    "douyin": "first verified formal cold trial from douyin-preflate.json (round 1); reuses that run and original executable"
+  },
+  "binary_sha256": {
+    "host_encoder": "1a96ba165cc98b41e311208cf9cb9ec9de00ef39f152eb73f416a4acb24a45ab",
+    "host_reader_fallback": "e7be894022f5590cafa9e8859e0048b018a021c13dcb33161c5b2f71baeca5d5",
+    "android_decoder": "941cfe902402dc76b0f832d9edc2f02b8edc1447e8f595dfd9b5687c04ffa152",
+    "android_douyin_decoder": "325db8fe81c17bbf1dee7d5cd32e8bd6a7ac94a15482938223d387d416a0fbe3"
+  },
+  "verified": 16,
+  "new_verified": 15,
+  "applications": [
+    {
+      "origin": "single cold run",
+      "reference": "installed signed base APK",
+      "thermal": {
+        "before": {
+          "thermal_status": 0,
+          "battery_c": 32.0
+        },
+        "after": {
+          "thermal_status": 0,
+          "battery_c": 32.0
+        }
+      },
+      "peak_cpu_pct_20ms": 106.17808,
+      "byte_compared": true,
+      "resident_pages": 0,
+      "total_pages": 35985,
+      "pid": 22671,
+      "boot_start_ns": 840064062288117,
+      "boot_end_ns": 840074065238195,
+      "restore_ms": 10002.946,
+      "synced_ms": 10097.262,
+      "output_bytes": 177790187,
+      "rss_kib": 277716,
+      "id": "app-01",
+      "name": "WPS Office",
+      "package": "cn.wps.moffice_eng",
+      "version": "26.11.2",
+      "headline": true,
+      "original_bytes": 177790187,
+      "source_sha256": "0cea1a11ac1c0b8d9bb30e7b0744730218b0456bfe27c9ce832c04c58bed57e2",
+      "wire_bytes": 147394172,
+      "wire_sha256": "87fde778ee2bf9716bb69c6829b901b50d9d7083d75c7d27c7f0013326d197f8",
+      "status": "verified",
+      "encoder_input": "whole-file"
+    },
+    {
+      "origin": "single cold run",
+      "reference": "installed signed base APK",
+      "thermal": {
+        "before": {
+          "thermal_status": 0,
+          "battery_c": 32.0
+        },
+        "after": {
+          "thermal_status": 0,
+          "battery_c": 31.9
+        }
+      },
+      "peak_cpu_pct_20ms": 321.738435,
+      "byte_compared": true,
+      "resident_pages": 0,
+      "total_pages": 18940,
+      "pid": 22812,
+      "boot_start_ns": 840078656270580,
+      "boot_end_ns": 840089280156965,
+      "restore_ms": 10623.884,
+      "synced_ms": 10683.073,
+      "output_bytes": 104349977,
+      "rss_kib": 105540,
+      "id": "app-02",
+      "name": "唯品会",
+      "package": "com.achievo.vipshop",
+      "version": "9.89.7",
+      "headline": true,
+      "original_bytes": 104349977,
+      "source_sha256": "5ee8bd92175e9a20192d1b5277739748231af72103a8434e4f1001c28c439724",
+      "wire_bytes": 77575069,
+      "wire_sha256": "be1f9dcfd35f237f70d2d68dc46c478a6f7143695dee5b14e294d8031ad148a2",
+      "status": "verified",
+      "encoder_input": "whole-file"
+    },
+    {
+      "origin": "single cold run",
+      "reference": "installed signed base APK",
+      "thermal": {
+        "before": {
+          "thermal_status": 0,
+          "battery_c": 31.9
+        },
+        "after": {
+          "thermal_status": 0,
+          "battery_c": 31.9
+        }
+      },
+      "peak_cpu_pct_20ms": 100.0,
+      "byte_compared": true,
+      "resident_pages": 0,
+      "total_pages": 81583,
+      "pid": 22957,
+      "boot_start_ns": 840101366075504,
+      "boot_end_ns": 840103540904120,
+      "restore_ms": 2174.813,
+      "synced_ms": 2371.137,
+      "output_bytes": 383658338,
+      "rss_kib": 343732,
+      "id": "app-04",
+      "name": "钉钉",
+      "package": "com.alibaba.android.rimet",
+      "version": "9.0.10",
+      "headline": true,
+      "original_bytes": 383658338,
+      "source_sha256": "a91b2a2dd551680fede1d347207a0bb6226ad313ac5e79d192c640c735f390f6",
+      "wire_bytes": 334160623,
+      "wire_sha256": "fba7d2e23d66c009fc9d407c21b9c81a405beeae73fe49256b34e5de039d5e2c",
+      "status": "verified",
+      "encoder_input": "whole-file"
+    },
+    {
+      "id": "app-06",
+      "name": "百度地图",
+      "package": "com.baidu.BaiduMap",
+      "version": "22.3.0",
+      "headline": true,
+      "original_bytes": 228840167,
+      "source_sha256": "7f0671f157b546e8e19ed71dcae361ee2e0df433f44ea4917e7f664d4a5610a8",
+      "status": "encode_failed",
+      "reason": "upstream encoder failed on whole-file and buffered-reader inputs",
+      "input_attempts": [
+        "whole-file",
+        "buffered reader"
+      ]
+    },
+    {
+      "origin": "single cold run",
+      "reference": "installed signed base APK",
+      "thermal": {
+        "before": {
+          "thermal_status": 0,
+          "battery_c": 32.1
+        },
+        "after": {
+          "thermal_status": 0,
+          "battery_c": 32.1
+        }
+      },
+      "peak_cpu_pct_20ms": 100.0,
+      "byte_compared": true,
+      "resident_pages": 0,
+      "total_pages": 34278,
+      "pid": 23120,
+      "boot_start_ns": 840193409620971,
+      "boot_end_ns": 840194628783202,
+      "restore_ms": 1219.146,
+      "synced_ms": 1308.353,
+      "output_bytes": 153523611,
+      "rss_kib": 273380,
+      "id": "app-07",
+      "name": "番茄小说",
+      "package": "com.dragon.read",
+      "version": "7.4.7.32",
+      "headline": true,
+      "original_bytes": 153523611,
+      "source_sha256": "62480bbc54291200ad6306b692a30a47e5a4b33ce771eb4446d968dc64db7c9c",
+      "wire_bytes": 140399880,
+      "wire_sha256": "56d12c1d133ad053150e7e7c0af81e99c7c5d55791176f537739d968f0be61f8",
+      "status": "verified",
+      "encoder_input": "whole-file"
+    },
+    {
+      "origin": "single cold run",
+      "reference": "installed signed base APK",
+      "thermal": {
+        "before": {
+          "thermal_status": 0,
+          "battery_c": 32.1
+        },
+        "after": {
+          "thermal_status": 0,
+          "battery_c": 32.1
+        }
+      },
+      "peak_cpu_pct_20ms": 100.0,
+      "byte_compared": true,
+      "resident_pages": 0,
+      "total_pages": 44956,
+      "pid": 23221,
+      "boot_start_ns": 840201831347510,
+      "boot_end_ns": 840203171350895,
+      "restore_ms": 1339.994,
+      "synced_ms": 1443.189,
+      "output_bytes": 186753743,
+      "rss_kib": 274656,
+      "id": "app-09",
+      "name": "支付宝",
+      "package": "com.eg.android.AlipayGphone",
+      "version": "12.12.62.8000",
+      "headline": true,
+      "original_bytes": 186753743,
+      "source_sha256": "733542cd28a10fc3cbcd42eefea2c415461e890f79bd4416242f84e7e30f0264",
+      "wire_bytes": 184138566,
+      "wire_sha256": "b65605efc4daa2d04018de1f601c5221f46060ad356ef4d502f74210c7e365e8",
+      "status": "verified",
+      "encoder_input": "whole-file"
+    },
+    {
+      "origin": "single cold run",
+      "reference": "installed signed base APK",
+      "thermal": {
+        "before": {
+          "thermal_status": 0,
+          "battery_c": 32.1
+        },
+        "after": {
+          "thermal_status": 0,
+          "battery_c": 32.1
+        }
+      },
+      "peak_cpu_pct_20ms": 100.0,
+      "byte_compared": true,
+      "resident_pages": 0,
+      "total_pages": 18384,
+      "pid": 23396,
+      "boot_start_ns": 840207076440357,
+      "boot_end_ns": 840207907132049,
+      "restore_ms": 830.677,
+      "synced_ms": 875.275,
+      "output_bytes": 80202757,
+      "rss_kib": 282728,
+      "id": "app-12",
+      "name": "京东",
+      "package": "com.jingdong.app.mall",
+      "version": "16.2.50",
+      "headline": true,
+      "original_bytes": 80202757,
+      "source_sha256": "feea9c40c61398f59f2203998fc3e6ad1a21e2a97084a8a201d7f558e6e96f49",
+      "wire_bytes": 75298702,
+      "wire_sha256": "b393edf4d51c5fe55a23aee8798df47f4156e4301fcea0e4a7fe04345cdedfa3",
+      "status": "verified",
+      "encoder_input": "whole-file"
+    },
+    {
+      "id": "app-13",
+      "name": "网易云音乐",
+      "package": "com.netease.cloudmusic",
+      "version": "9.6.40",
+      "headline": true,
+      "original_bytes": 168303251,
+      "source_sha256": "818d012a4a5c96fee5b387783314fd0c5b7713cc835b50d6d43af72dc8e3ce79",
+      "status": "encode_failed",
+      "reason": "upstream encoder failed on whole-file and buffered-reader inputs",
+      "input_attempts": [
+        "whole-file",
+        "buffered reader"
+      ]
+    },
+    {
+      "origin": "single cold run",
+      "reference": "installed signed base APK",
+      "thermal": {
+        "before": {
+          "thermal_status": 0,
+          "battery_c": 32.0
+        },
+        "after": {
+          "thermal_status": 0,
+          "battery_c": 32.0
+        }
+      },
+      "peak_cpu_pct_20ms": 100.0,
+      "byte_compared": true,
+      "resident_pages": 0,
+      "total_pages": 12435,
+      "pid": 23503,
+      "boot_start_ns": 840210938315511,
+      "boot_end_ns": 840216514635203,
+      "restore_ms": 5576.307,
+      "synced_ms": 5615.361,
+      "output_bytes": 64632545,
+      "rss_kib": 73980,
+      "id": "app-15",
+      "name": "美团外卖",
+      "package": "com.sankuai.meituan.takeoutnew",
+      "version": "8.87.2",
+      "headline": true,
+      "original_bytes": 64632545,
+      "source_sha256": "1331fed543410700a400312fb301ac0868c79f6ad78a24f547e16875531e6c6f",
+      "wire_bytes": 50929903,
+      "wire_sha256": "f19b3d159e97b28fa958c29a87912765217e1f943ce76c5d909fa61fda9b31eb",
+      "status": "verified",
+      "encoder_input": "whole-file"
+    },
+    {
+      "origin": "single cold run",
+      "reference": "installed signed base APK",
+      "thermal": {
+        "before": {
+          "thermal_status": 0,
+          "battery_c": 32.0
+        },
+        "after": {
+          "thermal_status": 0,
+          "battery_c": 32.0
+        }
+      },
+      "peak_cpu_pct_20ms": null,
+      "byte_compared": true,
+      "resident_pages": 0,
+      "total_pages": 19567,
+      "pid": 23632,
+      "boot_start_ns": 840220981037358,
+      "boot_end_ns": 840221724456127,
+      "restore_ms": 743.408,
+      "synced_ms": 793.46,
+      "output_bytes": 88527110,
+      "rss_kib": 276032,
+      "cpu_missing_reason": "scheduler trace did not cover both caller timing boundaries",
+      "id": "app-16",
+      "name": "美团",
+      "package": "com.sankuai.meituan",
+      "version": "12.71.202",
+      "headline": true,
+      "original_bytes": 88527110,
+      "source_sha256": "594c1e47b2393bd04e9a24e693f427024506f305eb490f84c803daa50aba11ee",
+      "wire_bytes": 80145089,
+      "wire_sha256": "51e586861bcddadc5eaf91fa56deeb30f83a57a667d7c65de003eff29c8aab89",
+      "status": "verified",
+      "encoder_input": "whole-file"
+    },
+    {
+      "id": "app-17",
+      "name": "微博",
+      "package": "com.sina.weibo",
+      "version": "16.12.1",
+      "headline": true,
+      "original_bytes": 189801801,
+      "source_sha256": "4ecb9048ace476649e09f678d3cabae659e3f262ba9f91015e61547d67c28759",
+      "status": "encode_failed",
+      "reason": "upstream encoder failed on whole-file and buffered-reader inputs",
+      "input_attempts": [
+        "whole-file",
+        "buffered reader"
+      ]
+    },
+    {
+      "origin": "single cold run",
+      "reference": "installed signed base APK",
+      "thermal": {
+        "before": {
+          "thermal_status": 0,
+          "battery_c": 32.0
+        },
+        "after": {
+          "thermal_status": 0,
+          "battery_c": 32.0
+        }
+      },
+      "peak_cpu_pct_20ms": 100.0,
+      "byte_compared": true,
+      "resident_pages": 0,
+      "total_pages": 44254,
+      "pid": 23737,
+      "boot_start_ns": 840228653490820,
+      "boot_end_ns": 840230326474589,
+      "restore_ms": 1672.971,
+      "synced_ms": 1777.937,
+      "output_bytes": 191184882,
+      "rss_kib": 276532,
+      "id": "app-18",
+      "name": "快手",
+      "package": "com.smile.gifmaker",
+      "version": "14.11.10.51626",
+      "headline": true,
+      "original_bytes": 191184882,
+      "source_sha256": "7d015c1db1579f4937eb2c536e96a7c603bd5ff80dfaba7a087221fb27a50f30",
+      "wire_bytes": 181260298,
+      "wire_sha256": "467f3ac7d4c1ffa39b1dcd50d2f70e00a1a701cc7a4132fed3cd9b28cd71bb51",
+      "status": "verified",
+      "encoder_input": "whole-file"
+    },
+    {
+      "origin": "single cold run",
+      "reference": "installed signed base APK",
+      "thermal": {
+        "before": {
+          "thermal_status": 0,
+          "battery_c": 32.0
+        },
+        "after": {
+          "thermal_status": 0,
+          "battery_c": 32.0
+        }
+      },
+      "peak_cpu_pct_20ms": 100.0,
+      "byte_compared": true,
+      "resident_pages": 0,
+      "total_pages": 46999,
+      "pid": 23859,
+      "boot_start_ns": 840238288141666,
+      "boot_end_ns": 840239346337974,
+      "restore_ms": 1058.185,
+      "synced_ms": 1172.787,
+      "output_bytes": 213266854,
+      "rss_kib": 274448,
+      "id": "app-19",
+      "name": "今日头条",
+      "package": "com.ss.android.article.news",
+      "version": "19.5.0",
+      "headline": true,
+      "original_bytes": 213266854,
+      "source_sha256": "2bc6745b77d13510bc83fcf5cdb865a0fb15024f82c886916521343242d37fd7",
+      "wire_bytes": 192506848,
+      "wire_sha256": "8273dbb0e7eb8e31589bc8c10c71def97a1248c2fcc9244ecf3a2f9cc4de72ba",
+      "status": "verified",
+      "encoder_input": "whole-file"
+    },
+    {
+      "origin": "douyin-preflate.json, first formal cold run",
+      "reference": "installed signed base APK",
+      "thermal": {
+        "round": 1,
+        "attempt": 1,
+        "before": {
+          "thermal_status": 0,
+          "battery_c": 35.5
+        },
+        "after": {
+          "thermal_status": 0,
+          "battery_c": 35.5
+        }
+      },
+      "peak_cpu_pct_20ms": null,
+      "restore_ms": 1617.492,
+      "synced_ms": 1803.897,
+      "rss_kib": 276520,
+      "output_bytes": 355384609,
+      "total_pages": 81377,
+      "resident_pages": 0,
+      "byte_compared": true,
+      "id": "app-20",
+      "name": "抖音",
+      "package": "com.ss.android.ugc.aweme",
+      "version": "41.5.0",
+      "headline": true,
+      "original_bytes": 355384609,
+      "source_sha256": "3064fc1ffe64438dc15c07bf98f1b57205efcef7aff86b27c56e20407a588a08",
+      "wire_bytes": 333319596,
+      "wire_sha256": "7d90f30d24dbcd52fb589e0efd2bde4121f963f225740238fd4a22e9239a3c04",
+      "status": "verified",
+      "encoder_input": "whole-file",
+      "cpu_missing_reason": "scheduler trace not collected in the original Douyin run"
+    },
+    {
+      "origin": "single cold run",
+      "reference": "installed signed base APK",
+      "thermal": {
+        "before": {
+          "thermal_status": 0,
+          "battery_c": 32.0
+        },
+        "after": {
+          "thermal_status": 0,
+          "battery_c": 32.0
+        }
+      },
+      "peak_cpu_pct_20ms": 110.491925,
+      "byte_compared": true,
+      "resident_pages": 0,
+      "total_pages": 17593,
+      "pid": 23964,
+      "boot_start_ns": 840243576406205,
+      "boot_end_ns": 840244193673282,
+      "restore_ms": 617.265,
+      "synced_ms": 662.144,
+      "output_bytes": 77298702,
+      "rss_kib": 278452,
+      "id": "app-21",
+      "name": "淘宝",
+      "package": "com.taobao.taobao",
+      "version": "10.69.0",
+      "headline": true,
+      "original_bytes": 77298702,
+      "source_sha256": "fe907a9907b48f9c125eb2e2872ca72e462256ad32100194f456e2cdda702bcb",
+      "wire_bytes": 72057045,
+      "wire_sha256": "4eaa5875b290cdb039011e50c833468f44b754a8a5cd1ca51d08afcffa1f38bc",
+      "status": "verified",
+      "encoder_input": "whole-file"
+    },
+    {
+      "id": "app-22",
+      "name": "微信",
+      "package": "com.tencent.mm",
+      "version": "8.0.80",
+      "headline": true,
+      "original_bytes": 286319384,
+      "source_sha256": "9d9b6c516e8e07e437c81485fde21fe13ce4f61b37d19e793fff40c71be39c0e",
+      "status": "encode_failed",
+      "reason": "upstream encoder failed on whole-file and buffered-reader inputs",
+      "input_attempts": [
+        "whole-file",
+        "buffered reader"
+      ]
+    },
+    {
+      "id": "app-23",
+      "name": "QQ",
+      "package": "com.tencent.mobileqq",
+      "version": "9.3.90",
+      "headline": true,
+      "original_bytes": 402707432,
+      "source_sha256": "198408377c1331ba70e07334b52be171f1496ee8ff772762c1fa0992a10889a2",
+      "status": "encode_failed",
+      "reason": "upstream encoder failed on whole-file and buffered-reader inputs",
+      "input_attempts": [
+        "whole-file",
+        "buffered reader"
+      ]
+    },
+    {
+      "origin": "single cold run",
+      "reference": "installed signed base APK",
+      "thermal": {
+        "before": {
+          "thermal_status": 0,
+          "battery_c": 32.0
+        },
+        "after": {
+          "thermal_status": 0,
+          "battery_c": 32.0
+        }
+      },
+      "peak_cpu_pct_20ms": 100.0,
+      "byte_compared": true,
+      "resident_pages": 0,
+      "total_pages": 39500,
+      "pid": 24073,
+      "boot_start_ns": 840250789725282,
+      "boot_end_ns": 840252836147206,
+      "restore_ms": 2046.408,
+      "synced_ms": 2145.866,
+      "output_bytes": 176446115,
+      "rss_kib": 283548,
+      "id": "app-24",
+      "name": "QQ 浏览器",
+      "package": "com.tencent.mtt",
+      "version": "20.8.7.7039",
+      "headline": true,
+      "original_bytes": 176446115,
+      "source_sha256": "376f7ce192f9f385e521038881a165c382a132e959725223706ea51b9330555f",
+      "wire_bytes": 161789483,
+      "wire_sha256": "12fedf6d0e68ddd8c534f5028dcfaf7ceb23213fd327e5897ecd172c6686fc74",
+      "status": "verified",
+      "encoder_input": "whole-file"
+    },
+    {
+      "origin": "single cold run",
+      "reference": "installed signed base APK",
+      "thermal": {
+        "before": {
+          "thermal_status": 0,
+          "battery_c": 32.0
+        },
+        "after": {
+          "thermal_status": 0,
+          "battery_c": 32.0
+        }
+      },
+      "peak_cpu_pct_20ms": 100.0,
+      "byte_compared": true,
+      "resident_pages": 0,
+      "total_pages": 39345,
+      "pid": 24169,
+      "boot_start_ns": 840260123101052,
+      "boot_end_ns": 840263200831206,
+      "restore_ms": 3077.716,
+      "synced_ms": 3175.059,
+      "output_bytes": 176672181,
+      "rss_kib": 274724,
+      "id": "app-28",
+      "name": "喜马拉雅",
+      "package": "com.ximalaya.ting.android",
+      "version": "9.5.37.3",
+      "headline": true,
+      "original_bytes": 176672181,
+      "source_sha256": "ed2a9ca5ecd7e65bc4fc7ddf2bc8631bc67c48e0eb9598baae2d995e9c33b2e4",
+      "wire_bytes": 161153954,
+      "wire_sha256": "49919ffe0047bccae588c856afb4e73720a64d3874526e7d7bc41e697c2b5c3e",
+      "status": "verified",
+      "encoder_input": "whole-file"
+    },
+    {
+      "origin": "single cold run",
+      "reference": "preserved signed base APK",
+      "thermal": {
+        "before": {
+          "thermal_status": 0,
+          "battery_c": 32.0
+        },
+        "after": {
+          "thermal_status": 0,
+          "battery_c": 32.0
+        }
+      },
+      "peak_cpu_pct_20ms": 100.0,
+      "byte_compared": true,
+      "resident_pages": 0,
+      "total_pages": 46761,
+      "pid": 24291,
+      "boot_start_ns": 840278238213284,
+      "boot_end_ns": 840296264623824,
+      "restore_ms": 18026.401,
+      "synced_ms": 18162.499,
+      "output_bytes": 254982524,
+      "rss_kib": 251804,
+      "id": "app-32",
+      "name": "哔哩哔哩",
+      "package": "tv.danmaku.bili",
+      "version": "9.22.0",
+      "headline": true,
+      "original_bytes": 254982524,
+      "source_sha256": "a42639bc248745957166fe1f4d2345f64c2d3e10f9073204046a6f960083cd22",
+      "wire_bytes": 191531900,
+      "wire_sha256": "beacb728b4aa99f33d891390dd3077c48453c39f0a61b94718885be8413d1d3e",
+      "status": "verified",
+      "encoder_input": "whole-file"
+    },
+    {
+      "origin": "single cold run",
+      "reference": "installed signed base APK",
+      "thermal": {
+        "before": {
+          "thermal_status": 0,
+          "battery_c": 32.0
+        },
+        "after": {
+          "thermal_status": 0,
+          "battery_c": 32.0
+        }
+      },
+      "peak_cpu_pct_20ms": 100.0,
+      "byte_compared": true,
+      "resident_pages": 0,
+      "total_pages": 5485,
+      "pid": 24467,
+      "boot_start_ns": 840299217475208,
+      "boot_end_ns": 840300470955747,
+      "restore_ms": 1253.468,
+      "synced_ms": 1275.944,
+      "output_bytes": 37648236,
+      "rss_kib": 80460,
+      "id": "app-33",
+      "name": "亚马逊购物（中国版）",
+      "package": "cn.amazon.mShop.android",
+      "version": "31.25.1.600",
+      "headline": false,
+      "original_bytes": 37648236,
+      "source_sha256": "a830b3cb29333e38b148d62ebbc2a881c8a760925a7de4e2cf9af6b9ef5a69ee",
+      "wire_bytes": 22465243,
+      "wire_sha256": "ed5aeccbeb6454706310d010d583834df51103eb01331902ef79023fad688a34",
+      "status": "verified",
+      "encoder_input": "whole-file"
+    }
+  ]
+}

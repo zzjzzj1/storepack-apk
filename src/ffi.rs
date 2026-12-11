@@ -26,7 +26,7 @@ pub unsafe extern "C" fn apk_replay_output_size(
     }
     ffi_result(|| {
         let bytes = unsafe { slice::from_raw_parts(wire, len) };
-        let size = if bytes.starts_with(crate::packet::MAGIC) {
+        let size = if crate::packet::version(bytes).is_some() {
             crate::packet::Archive::parse(bytes, limit)?.size
         } else {
             Archive::parse(bytes, limit)?.directory.size
@@ -55,6 +55,44 @@ pub unsafe extern "C" fn apk_replay_restore(
 
 type ReadFn = unsafe extern "C" fn(*mut std::ffi::c_void, *mut u8, usize) -> isize;
 type WriteFn = unsafe extern "C" fn(*mut std::ffi::c_void, *const u8, usize) -> isize;
+
+/// Borrow two valid regular file descriptors for the duration of the call.
+#[cfg(unix)]
+#[no_mangle]
+pub unsafe extern "C" fn apk_replay_restore_fds(
+    input_fd: std::ffi::c_int,
+    output_fd: std::ffi::c_int,
+    limit: u64,
+    threads: u32,
+    buffer_budget: usize,
+    output_size: *mut u64,
+) -> i32 {
+    use std::{fs::File, os::fd::BorrowedFd};
+    if input_fd < 0 || output_fd < 0 || output_size.is_null() {
+        return 1;
+    }
+    ffi_result(|| {
+        let source = File::from(unsafe { BorrowedFd::borrow_raw(input_fd) }.try_clone_to_owned()?);
+        let destination =
+            File::from(unsafe { BorrowedFd::borrow_raw(output_fd) }.try_clone_to_owned()?);
+        let codec = client_codec(threads, buffer_budget)?;
+        let n = codec.restore_file(
+            &source,
+            &destination,
+            usize::try_from(limit).unwrap_or(usize::MAX),
+        )?;
+        unsafe { *output_size = n as u64 };
+        Ok(())
+    })
+}
+
+fn client_codec(threads: u32, budget: usize) -> std::io::Result<Codec> {
+    if budget == 0 {
+        Codec::new(threads as usize)
+    } else {
+        Codec::with_stream_budget(threads as usize, budget)
+    }
+}
 
 fn callback_count(value: isize, requested: usize) -> std::io::Result<usize> {
     let n = usize::try_from(value).map_err(|_| std::io::Error::other("stream callback failed"))?;
@@ -105,11 +143,7 @@ pub unsafe extern "C" fn apk_replay_restore_stream(
         return 1;
     }
     ffi_result(|| {
-        let codec = if buffer_budget == 0 {
-            Codec::new(threads as usize)?
-        } else {
-            Codec::with_stream_budget(threads as usize, buffer_budget)?
-        };
+        let codec = client_codec(threads, buffer_budget)?;
         let n = codec.restore_stream(
             CallbackReader(read, read_ctx),
             CallbackWriter(write, write_ctx),
@@ -126,6 +160,52 @@ pub unsafe extern "C" fn apk_replay_restore_stream(
 mod tests {
     use super::*;
     use std::{ffi::c_void, ptr};
+
+    #[cfg(unix)]
+    #[test]
+    fn file_descriptor_api_preserves_ownership_and_returns_size_only_on_success() {
+        use std::io::{Read, Write};
+        use std::os::fd::AsRawFd;
+        let bytes = b"tail of a large STORED entry";
+        let mut encoder = zstd::bulk::Compressor::new(1).unwrap();
+        encoder.include_checksum(true).unwrap();
+        let frame = encoder.compress(bytes).unwrap();
+        let mut wire = b"APKRPL05".to_vec();
+        wire.extend((bytes.len() as u64).to_le_bytes());
+        wire.push(crate::packet::STORED);
+        wire.extend((bytes.len() as u64).to_le_bytes());
+        wire.extend((frame.len() as u64).to_le_bytes());
+        wire.extend(frame);
+
+        let mut size = 0;
+        let mut output = vec![0; bytes.len()];
+        unsafe {
+            assert_eq!(
+                apk_replay_output_size(wire.as_ptr(), wire.len(), bytes.len(), &mut size),
+                0
+            );
+            assert_eq!(size, output.len());
+            assert_eq!(
+                apk_replay_restore(wire.as_ptr(), wire.len(), output.as_mut_ptr(), size, 2),
+                0
+            );
+        }
+        assert_eq!(output, bytes);
+        let mut source = tempfile::tempfile().unwrap();
+        source.write_all(&wire).unwrap();
+        let mut dest = tempfile::tempfile().unwrap();
+        let mut written = u64::MAX;
+        let decode = |limit, n: &mut u64| unsafe {
+            apk_replay_restore_fds(source.as_raw_fd(), dest.as_raw_fd(), limit, 2, 0, n)
+        };
+        assert_ne!(decode(size as u64 - 1, &mut written), 0);
+        assert_eq!(written, u64::MAX);
+        assert_eq!(decode(size as u64, &mut written), 0);
+        assert_eq!(written, size as u64);
+        output.clear();
+        dest.read_to_end(&mut output).unwrap();
+        assert_eq!(output, bytes);
+    }
 
     #[test]
     fn streaming_callback_errors_preserve_the_callers_size() {

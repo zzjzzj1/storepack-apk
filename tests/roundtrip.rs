@@ -1,4 +1,4 @@
-use apk_replay::Codec;
+use apk_replay::{Codec, PackOptions};
 use flate2::{write::DeflateEncoder, Compression};
 use std::io::Write;
 
@@ -6,6 +6,35 @@ fn deflate(bytes: &[u8], level: u32) -> Vec<u8> {
     let mut enc = DeflateEncoder::new(Vec::new(), Compression::new(level));
     enc.write_all(bytes).unwrap();
     enc.finish().unwrap()
+}
+
+fn packets(wire: &[u8]) -> Vec<(u8, usize, &[u8])> {
+    let mut bytes = &wire[16..];
+    let mut frames = Vec::new();
+    while !bytes.is_empty() {
+        let mode = bytes[0];
+        let (header, size, length) = if mode == 68 {
+            (
+                17,
+                u64::from_le_bytes(bytes[1..9].try_into().unwrap()) as usize,
+                u64::from_le_bytes(bytes[9..17].try_into().unwrap()) as usize,
+            )
+        } else {
+            (
+                13,
+                u32::from_le_bytes(bytes[1..5].try_into().unwrap()) as usize,
+                u32::from_le_bytes(bytes[9..13].try_into().unwrap()) as usize,
+            )
+        };
+        let (frame, tail) = bytes[header..].split_at(length);
+        assert_eq!(
+            zstd::zstd_safe::find_frame_compressed_size(frame).unwrap(),
+            length
+        );
+        frames.push((mode, size, frame));
+        bytes = tail;
+    }
+    frames
 }
 
 // ZIP fixture with descriptors, alignment bytes, duplicated names, an opaque
@@ -125,11 +154,8 @@ fn workers_agree_and_reject_corrupt_input() {
     assert!(one.pack(b"not a zip", 1).is_err());
 }
 
-#[test]
-fn stream_and_zip64_directory_roundtrip() {
-    let bytes = b"zip64 extended sizes and offsets";
-    let compressed = deflate(bytes, 1);
-    let small = zip(&[(8, &compressed, bytes.len() as u32)]);
+fn zip64(method: u16, payload: &[u8], expanded: usize) -> Vec<u8> {
+    let small = zip(&[(method, payload, expanded as u32)]);
     let end = small.len() - 26;
     let cd = u32::from_le_bytes(small[end + 16..end + 20].try_into().unwrap()) as usize;
     let mut out = small[..cd].to_vec();
@@ -138,8 +164,8 @@ fn stream_and_zip64_directory_roundtrip() {
     central[42..46].fill(0xff);
     central[30..32].copy_from_slice(&28u16.to_le_bytes());
     central.extend([1, 0, 24, 0]);
-    central.extend((bytes.len() as u64).to_le_bytes());
-    central.extend((compressed.len() as u64).to_le_bytes());
+    central.extend((expanded as u64).to_le_bytes());
+    central.extend((payload.len() as u64).to_le_bytes());
     central.extend(0u64.to_le_bytes());
     out.extend(&central);
     let zip64 = out.len();
@@ -157,6 +183,13 @@ fn stream_and_zip64_directory_roundtrip() {
     let mut e = small[end..].to_vec();
     e[8..20].fill(0xff);
     out.extend(e);
+    out
+}
+
+#[test]
+fn stream_and_zip64_directory_roundtrip() {
+    let bytes = b"zip64 extended sizes and offsets";
+    let out = zip64(8, &deflate(bytes, 1), bytes.len());
     let c = Codec::new(3).unwrap();
     let (wire, stats) = c.pack(&out, 1).unwrap();
     assert_eq!(stats.deflate_entries, 1);
@@ -263,20 +296,11 @@ fn forward_packets_support_fragmented_input_and_parallel_groups() {
     let one = Codec::new(1).unwrap();
     let many = Codec::new(4).unwrap();
     let (wire, s) = many.pack(&apk, 2).unwrap();
-    assert_eq!(&wire[..8], b"APKRPL04");
+    assert_eq!(&wire[..8], b"APKRPL05");
     assert!(s.groups > 2);
-    let mut packets = &wire[16..];
-    let mut count = 0;
-    while !packets.is_empty() {
-        let len = u32::from_le_bytes(packets[9..13].try_into().unwrap()) as usize;
-        assert_eq!(
-            zstd::zstd_safe::find_frame_compressed_size(&packets[13..]).unwrap(),
-            len
-        );
-        packets = &packets[13 + len..];
-        count += 1;
-    }
-    assert_eq!(count, s.groups);
+    let frames = packets(&wire);
+    assert_eq!(frames.len(), s.groups);
+    assert_eq!(frames.iter().filter(|f| f.0 == 68).count(), 1);
     assert_eq!(one.pack(&apk, 2).unwrap().0, wire);
     for codec in [&one, &many] {
         let mut out = Vec::new();
@@ -411,4 +435,150 @@ fn stream_budget_checked_before_frame_read_and_writer_errors_return() {
         .unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
     assert!(Codec::with_stream_budget(1, 0).is_err());
+}
+
+#[test]
+fn stored_frames_match_direct_zstd_at_exact_entry_boundaries() {
+    const CHUNK: usize = 32 << 20;
+    let mut data = vec![0x33; CHUNK + 17];
+    data[CHUNK - 1..].fill(0x99);
+    let apk = zip64(0, &data, data.len());
+    let codec = Codec::new(4).unwrap();
+    let mut direct = zstd::bulk::Compressor::new(1).unwrap();
+    direct.include_checksum(true).unwrap();
+    for chunk_stored in [false, true] {
+        let (wire, stats) = codec
+            .pack_with_options(
+                &apk,
+                PackOptions {
+                    level: 1,
+                    chunk_stored,
+                },
+            )
+            .unwrap();
+        assert_eq!(stats.deflate_entries, 0);
+        let frames = packets(&wire);
+        let wide: Vec<_> = frames.iter().filter(|f| f.0 == 68).collect();
+        let chunks = data.chunks(if chunk_stored { CHUNK } else { data.len() });
+        assert_eq!(wide.len(), chunks.len());
+        for ((_, n, frame), raw) in wide.into_iter().zip(chunks) {
+            assert_eq!(*n, raw.len());
+            assert_eq!(*frame, direct.compress(raw).unwrap());
+        }
+        let mut restored = Vec::new();
+        codec
+            .restore_stream(&wire[..], &mut restored, apk.len())
+            .unwrap();
+        assert_eq!(restored, apk);
+        restored.clear();
+        assert_eq!(codec.restore(&wire, apk.len()).unwrap(), apk);
+        assert_eq!(codec.restore_profiled(&wire, apk.len()).unwrap().0, apk);
+        #[cfg(unix)]
+        {
+            use std::io::{Read, Seek, SeekFrom};
+            let mut src = tempfile::tempfile().unwrap();
+            src.write_all(&wire).unwrap();
+            let mut dst = tempfile::tempfile().unwrap();
+            codec.restore_file(&src, &dst, apk.len()).unwrap();
+            assert_eq!(src.stream_position().unwrap(), wire.len() as u64);
+            assert_eq!(dst.stream_position().unwrap(), 0);
+            dst.read_to_end(&mut restored).unwrap();
+            assert_eq!(restored, apk);
+            assert!(codec.restore_file(&src, &dst, apk.len()).is_err());
+            dst.set_len(0).unwrap();
+            src.seek(SeekFrom::End(-1)).unwrap();
+            src.write_all(&[wire[wire.len() - 1] ^ 1]).unwrap();
+            assert!(codec.restore_file(&src, &dst, apk.len()).is_err());
+        }
+    }
+}
+
+#[test]
+fn wide_frame_streams_before_eof_and_checks_its_exact_extent() {
+    use std::{
+        cell::Cell,
+        io::{self, Read},
+    };
+    let mut state = 0x783f1132u32;
+    let data: Vec<_> = (0..(1 << 20))
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state as u8
+        })
+        .collect();
+    let mut z = zstd::bulk::Compressor::new(1).unwrap();
+    z.include_checksum(true).unwrap();
+    let frame = z.compress(&data).unwrap();
+    let mut wire = b"APKRPL05".to_vec();
+    wire.extend((data.len() as u64).to_le_bytes());
+    wire.push(68);
+    wire.extend((data.len() as u64).to_le_bytes());
+    wire.extend((frame.len() as u64).to_le_bytes());
+    wire.extend(&frame);
+
+    struct Input<'a> {
+        bytes: &'a [u8],
+        consumed: usize,
+        wrote: &'a Cell<bool>,
+    }
+    impl Read for Input<'_> {
+        fn read(&mut self, dst: &mut [u8]) -> io::Result<usize> {
+            if self.consumed >= 512 << 10 && !self.wrote.get() {
+                return Err(io::Error::other("waited for the entire STORED frame"));
+            }
+            let n = dst.len().min(4096);
+            let count = self.bytes.read(&mut dst[..n])?;
+            self.consumed += count;
+            Ok(count)
+        }
+    }
+    struct Output<'a>(&'a Cell<bool>, Vec<u8>);
+    impl Write for Output<'_> {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.set(true);
+            self.1.write(&bytes[..bytes.len().min(4093)])
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let codec = Codec::with_stream_budget(4, 256 << 10).unwrap();
+    let wrote = Cell::new(false);
+    let mut output = Output(&wrote, Vec::new());
+    codec
+        .restore_stream(
+            Input {
+                bytes: &wire,
+                consumed: 0,
+                wrote: &wrote,
+            },
+            &mut output,
+            data.len(),
+        )
+        .unwrap();
+    assert_eq!(output.1, data);
+    let too_small = Codec::with_stream_budget(1, (256 << 10) - 1).unwrap();
+    assert!(too_small
+        .restore_stream(&wire[..], io::sink(), data.len())
+        .is_err());
+    let mut extra = wire.clone();
+    extra.extend_from_slice(&frame[..1]);
+    extra[25..33].copy_from_slice(&((frame.len() + 1) as u64).to_le_bytes());
+    let mut truncated = wire.clone();
+    truncated.pop();
+    truncated[25..33].copy_from_slice(&((frame.len() - 1) as u64).to_le_bytes());
+    let mut old = wire.clone();
+    old[..8].copy_from_slice(b"APKRPL04");
+    let mut huge = wire.clone();
+    huge[17..25].copy_from_slice(&u64::MAX.to_le_bytes());
+    let mut damaged = wire;
+    *damaged.last_mut().unwrap() ^= 1;
+    for bad in [extra, truncated, old, huge, damaged] {
+        assert!(codec
+            .restore_stream(&bad[..], io::sink(), data.len())
+            .is_err());
+        assert!(codec.restore(&bad, data.len()).is_err());
+    }
 }

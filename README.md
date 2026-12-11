@@ -1,64 +1,64 @@
 # StorePack APK
 
-StorePack APK 是面向 Android 应用商店全量分发的无损压缩库。服务端利用 APK 内已有的 DEFLATE 结构压缩下载包，客户端通过多线程流式还原，交付与原始签名 APK 逐字节一致的文件。在实测应用上，下载总体积比原包小约 **15%**，比直接使用 Zstd 再小约 **8.5%**，手机端冷读还原的典型额外耗时约为 **0.25 秒**。
+<!-- android-summary-start -->
+
+StorePack APK 是面向 Android 应用商店全量分发的无损压缩库。服务端利用 APK 内已有的 DEFLATE 结构压缩下载包，客户端多线程流式还原，输出与原始签名 APK 逐字节一致。在 20 款应用上，0.5.0 的下载总量比原包小 **14.95%**，比直接 Zstd 再小 **8.52%**。真机冷读时，相对直接 Zstd 的额外还原耗时中位数为 **0.24 秒**。
+
+<!-- android-summary-end -->
 
 [下载命令行工具](https://github.com/zzjzzj1/storepack-apk/releases/latest) · [分发收益估算](#分发收益估算) · [算法与文件格式](#算法与文件格式) · [真机基准](#真机基准) · [商店接入](#商店接入)
 
 ## 分发收益估算
 
-**每年节省 500 万元 CDN 费用，需要多少次 APK 下载？** 以平均 **100 MiB** 的完整 APK 为例，如果商店目前直发原包，改用 StorePack 后，按峰值带宽计费，约需 **35.89 亿次/年（日均 983 万次）**。若按流量计费，约需 **31.14 亿次/年（日均 853 万次）**。
+<!-- android-benefits-start -->
 
-按 20 款实测应用的总字节比例折算，同一份 100 MiB 原包经直接 Zstd 压缩后为 92.97 MiB，经 StorePack 压缩后为 85.05 MiB。下表按一年 365 天和未舍入的字节比例反推，次数均为估算值。[实测样本与方法](#真机基准)
+**只算新增手机的首次安装。** 小米 2025 年全球智能手机出货量为 **1.652 亿台**。取这个出货规模，假设每台新机从应用商店下载 30 款应用，每款交付一个平均 100 MiB 的完整 APK，对应 **49.56 亿次下载**。出货量来自年报，安装次数、分发渠道和包大小是本模型的假设。[小米集团 2025 年报，第 12 页](https://ir.mi.com/system/files-encrypted/nasdaq_kms/assets/2026/04/28/5-29-08/Xiaomi%202025%20AR_EN.pdf#page=14)
 
-| 现有分发方案 | 单次少传 | CDN 计费方式 | 年省 500 万元所需年下载量 | 对应日均下载量 |
-| --- | ---: | --- | ---: | ---: |
-| 原始 APK 直发 | 14.95 MiB | 峰值带宽 | 35.89 亿次 | 983 万次 |
-| 原始 APK 直发 | 14.95 MiB | 流量 | 31.14 亿次 | 853 万次 |
-| 直接 Zstd 压缩 | 7.91 MiB | 峰值带宽 | 67.78 亿次 | 1,857 万次 |
-| 直接 Zstd 压缩 | 7.91 MiB | 流量 | 58.81 亿次 | 1,611 万次 |
+按 20 款应用的实测总字节比例折算，100 MiB 原包经直接 Zstd 压缩后为 92.97 MiB，经 StorePack 压缩后为 85.05 MiB。两种 CDN 计费方式分别估算。[实测样本与方法](#真机基准)
 
-带宽模型假设节省的流量与 CDN 计费高峰重合，峰值带宽降幅为日均降幅的 2 倍，单价为 0.48 元/(Mbps·天)，1 Mbps = 10⁶ bit/s。流量模型按 0.11 元/GiB 计费，1 GiB = 1024 MiB。按商店的计费方式选取对应行，令 `S` 为单次少传的 MiB 数。
+| 现有分发方案 | 每次下载少传 | 每台新机少传 | 全年少传 | 按流量计费年省 | 按峰值带宽计费年省 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 原始 APK 直发 | 14.95 MiB | 448.5 MiB | 69.00 PiB | **796 万元** | **691 万元** |
+| 直接 Zstd 压缩 | 7.92 MiB | 237.6 MiB | 36.55 PiB | **422 万元** | **366 万元** |
 
-```text
-峰值带宽计费所需日均下载次数 = 5,000,000 ÷ (365 × S × 2²⁰ × 8 ÷ 10⁶ ÷ 86,400 × 2 × 0.48)
-按流量计费所需日均下载次数   = 5,000,000 ÷ (365 × S ÷ 1024 × 0.11)
-所需年下载次数             = 所需日均下载次数 × 365
-```
+**这是只计新增设备的保守估算。** 存量手机上的新装、重装、全量升级，以及差分升级回退到全量包，都会增加可节省的流量。覆盖这些场景后，商店的实际收益可以远高于表中数值。按流量计费时，在包大小、压缩比例和单价相同的条件下，完整 APK 下载量翻倍，节省的费用也翻倍。
 
-下载次数统计完整交付的 APK，包括首次安装、全量升级和差分更新回退到全量包的下载。成功分发差分补丁的升级按实际补丁字节数另算。
+流量按 0.11 元/GiB，1 PiB = 2³⁰ MiB。带宽按 0.48 元/(Mbps·天)、全年 365 天估算，假设节省的流量与商店计费高峰重合，峰值带宽降幅为平均降幅的 2 倍。商店可用自身渠道的完整 APK 下载量、包体分布和 CDN 合同单价替换这些假设。
 
-**下载到可安装的等待时间。** 仍以 100 MiB 原包为例，假设先下载、再还原。总等待时间等于下载字节数除以有效下载速度，再加上端侧还原时间。将实测各应用的冷读还原中位数相加，按原包总大小折算到每 100 MiB，直接 Zstd 约需 0.142 秒，StorePack 约需 0.283 秒，原包直发可直接交给安装器。
+**从下载到可安装。** 假设先下载、再还原，耗时等于下载大小除以有效下载速度，再加上端侧还原耗时。将各应用冷读还原的六轮中位数相加，按原包总大小折算到每 100 MiB，直接 Zstd 约需 0.149 秒，StorePack 约需 0.284 秒。原包直发可直接交给安装器。
 
 | 有效下载速度 | StorePack 下载并还原 | 比原始 APK 直发缩短 | 比直接 Zstd 缩短 |
 | --- | ---: | ---: | ---: |
-| 5 MiB/s | 17.29 秒 | **2.71 秒** | **1.44 秒** |
-| 10 MiB/s | 8.79 秒 | **1.21 秒** | **0.65 秒** |
+| 5 MiB/s | 17.29 秒 | **2.71 秒** | **1.45 秒** |
+| 10 MiB/s | 8.79 秒 | **1.21 秒** | **0.66 秒** |
 
-两列节省时间均已计入端侧还原耗时的差异。若后续安装和首次启动耗时相同，表中的差值也适用于整条链路。采用边下载边还原的接入方式时，可实测从发起下载到 APK 可安装的耗时。大包可直接用实测字节差估算，例如王者荣耀较直接 Zstd 单次少传 33.03 MiB，在 5–10 MiB/s 下仅下载阶段即可缩短约 3.30–6.61 秒。
+表中时间为串行模型估算。边下载边还原时，网络与解码可以重叠，端到端收益取决于商店的下载和安装链路。
+
+<!-- android-benefits-end -->
 
 **广告获客与首次激活。** 缩短等待时间可能减少用户在首次打开前的流失。可将同一渠道开始下载的新安装用户随机分流，在相同的广告归因窗口比较「开始下载 → 首次打开」的转化率。举例而言，若每天有 100 万名广告用户开始下载，激活率从 20.0% 升至 20.1%（提升 0.1 个百分点），则每月可增加 **3 万次首次激活**（100 万 × 30 × 0.001）。若每次新增激活的净贡献为 10 元，对应 **30 万元/月**。实际估算时，激活率提升取商店 A/B 实测值，单次净贡献取商店自己的业务数据。
 
 ## 快速开始
 
-从 Releases 下载对应架构的压缩包。每份压缩包都包含独立可执行文件 `storepack-apk`、README 和许可证。CLI 自带 Zstd。
+按运行环境下载 v0.5.0。每份压缩包都包含自带 Zstd 的独立可执行文件 `storepack-apk`、README 和许可证。[版本说明与 SHA256SUMS](https://github.com/zzjzzj1/storepack-apk/releases/tag/v0.5.0)
 
-| 运行环境 | v0.4.0 下载 |
+| 运行环境 | v0.5.0 下载 |
 | --- | --- |
-| Linux，x86-64，静态链接 musl | [linux-x86_64.tar.gz](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.4.0/storepack-apk-v0.4.0-linux-x86_64.tar.gz) |
-| Linux，ARM64，静态链接 musl | [linux-arm64.tar.gz](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.4.0/storepack-apk-v0.4.0-linux-arm64.tar.gz) |
-| macOS 11 及以上，Apple 芯片和 Intel 通用 | [macos-universal.tar.gz](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.4.0/storepack-apk-v0.4.0-macos-universal.tar.gz) |
-| Android 7.0 及以上，arm64-v8a，16 KiB ELF 段对齐 | [android-arm64-v8a.tar.gz](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.4.0/storepack-apk-v0.4.0-android-arm64-v8a.tar.gz) |
+| Linux，x86-64，静态链接 musl | [linux-x86_64.tar.gz](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.5.0/storepack-apk-v0.5.0-linux-x86_64.tar.gz) |
+| Linux，ARM64，静态链接 musl | [linux-arm64.tar.gz](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.5.0/storepack-apk-v0.5.0-linux-arm64.tar.gz) |
+| macOS 11 及以上，Apple 芯片和 Intel 通用 | [macos-universal.tar.gz](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.5.0/storepack-apk-v0.5.0-macos-universal.tar.gz) |
+| Android 7.0 及以上，arm64-v8a，16 KiB ELF 段对齐 | [android-arm64-v8a.tar.gz](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.5.0/storepack-apk-v0.5.0-android-arm64-v8a.tar.gz) |
 
 ```sh
 # 在 Linux x86-64 上解包。其他平台替换归档文件名即可。
 mkdir -p storepack-cli
-tar -xzf storepack-apk-v0.4.0-linux-x86_64.tar.gz -C storepack-cli
+tar -xzf storepack-apk-v0.5.0-linux-x86_64.tar.gz -C storepack-cli
 
 # 服务端将已经签名的完整 APK 转为分发文件
 ./storepack-cli/storepack-apk pack app.apk app.apkr --level 19 --threads 8
 
 # 客户端还原，用同一输入核对每个输出字节
-./storepack-cli/storepack-apk restore app.apkr restored.apk --threads 4 --buffer-mib 32
+./storepack-cli/storepack-apk restore app.apkr restored.apk --threads 4 --buffer-mib 40
 cmp app.apk restored.apk
 ```
 
@@ -68,10 +68,10 @@ cmp app.apk restored.apk
 
 ```sh
 mkdir -p android-cli
-tar -xzf storepack-apk-v0.4.0-android-arm64-v8a.tar.gz -C android-cli
+tar -xzf storepack-apk-v0.5.0-android-arm64-v8a.tar.gz -C android-cli
 device_dir=$(adb shell 'mktemp -d /data/local/tmp/storepack.XXXXXX' | tr -d '\r')
 adb push android-cli/storepack-apk app.apkr "$device_dir/"
-adb shell "cd '$device_dir' && chmod 755 storepack-apk && ./storepack-apk restore app.apkr restored.apk --threads 4 --buffer-mib 32"
+adb shell "cd '$device_dir' && chmod 755 storepack-apk && ./storepack-apk restore app.apkr restored.apk --threads 4 --buffer-mib 40"
 adb pull "$device_dir/restored.apk" from-phone.apk
 cmp app.apk from-phone.apk
 ```
@@ -79,7 +79,7 @@ cmp app.apk from-phone.apk
 ### 命令和资源参数
 
 ```text
-storepack-apk pack    INPUT.apk  OUTPUT.apkr [--level N] [--threads N]
+storepack-apk pack    INPUT.apk  OUTPUT.apkr [--level N] [--threads N] [--chunk-stored true|false]
 storepack-apk restore INPUT.apkr OUTPUT.apk  [--threads N] [--buffer-mib N] [--max-bytes N]
 storepack-apk --version
 storepack-apk --help
@@ -88,11 +88,20 @@ storepack-apk --help
 | 参数 | 命令 | 默认值 | 含义 |
 | --- | --- | ---: | --- |
 | `--level` | pack | 19 | 每个候选帧的 Zstd 压缩等级。服务端可以用更多 CPU 时间换取较小包体 |
-| `--threads` | 两者 | 0 | 0 让 Rayon 自动选择工作线程数。服务端与手机可分别设定 |
-| `--buffer-mib` | restore | 32 | v4 单次还原中所有在途分包共享的缓冲预算，单位 MiB。低于单包需求时会返回错误 |
+| `--chunk-stored` | pack | true | 对大于 8 MiB 的 ZIP STORED 条目，按原字节顺序每 32 MiB 压成一个独立 Zstd 帧。设为 `false` 时，每个大条目使用一个连续帧 |
+| `--threads` | pack / restore | 自动 / 4 | 省略或传 0 时，服务端由 Rayon 选择线程数，客户端使用 4 个工作线程。正整数显式指定线程数 |
+| `--buffer-mib` | restore | 40 | v4/v5 每次还原中所有在途分包共享的 I/O 缓冲预算，单位 MiB。本地文件还原会按剩余预算和 Zstd 窗口限制并发 |
 | `--max-bytes` | restore | 4294967296 | 本次可生成的 APK 最大字节数。已发布 CLI 均为 64 位，可按商店清单中的文件大小设置 |
 
-两条命令都要求目标文件名尚未被占用。CLI 在目标目录顺序写临时输出，成功后发布为最终文件名，失败时回收临时输出。下载包发布文件的 SHA-256 见 Releases 的 `SHA256SUMS`。编解码流程自身使用格式检查和 Zstd 帧校验。
+两条命令都要求目标文件名尚未被占用。CLI 在目标目录创建临时输出，成功后发布为最终文件名，失败时回收临时输出。下载包发布文件的 SHA-256 见 Releases 的 `SHA256SUMS`。编解码流程自身使用格式检查和 Zstd 帧校验。
+
+默认布局适合已经下载到本地、可并行还原的大型游戏资源。服务端也可以在 22 级采用整条目单帧。手机独立选择线程数，同一份分发包也支持单线程顺序输入和输出。
+
+```sh
+storepack-apk pack game.apk game-chunked.apkr --level 19 --chunk-stored true
+storepack-apk pack game.apk game-single.apkr --level 22 --chunk-stored false
+storepack-apk restore game-chunked.apkr restored.apk --threads 2 --buffer-mib 32
+```
 
 ## 算法与文件格式
 
@@ -104,14 +113,17 @@ APK 内的 DEX、资源或原生库经常已经按 ZIP DEFLATE 压缩。通用�
 flowchart LR
     A["已签名 APK"] --> Z["读取 ZIP / ZIP64 目录"]
     Z --> H["可处理的 DEFLATE 条目"]
+    Z --> S["大于 8 MiB 的 STORED 条目"]
+    S --> F["整条目单帧或 32 MiB 独立帧"]
     Z --> R["其余原始字节"]
     H --> T["解读 Huffman 符号<br/>保留 LZ77 长度与距离"]
     T --> C["分列并试压候选表示"]
     R --> C
     C --> P["按实际帧大小选布局与分包"]
-    P --> W["APKRPL04 分发文件"]
+    P --> W["v4 / v5 分发文件"]
+    F --> W
     W --> D["客户端并行解帧和重放"]
-    D --> O["按顺序写回原始签名 APK"]
+    D --> O["写回原始签名 APK"]
 ```
 
 服务端通过中央目录定位单卷 ZIP/ZIP64 中未加密、方法为 8 的条目。对可解析的 DEFLATE 流处理 stored、fixed Huffman 和 dynamic Huffman 三种块。ZIP 头、中央目录、签名块、对齐间隙、其他方法的数据以及无法解析的条目按原字节保留。跨块匹配只需要记下原长度和距离，整个过程都无需展开匹配引用的数据，也无需重新搜索 LZ77 匹配。[ZIP 解析](src/zip.rs) · [DEFLATE 实现](src/deflate.rs) · [RFC 1951](https://www.rfc-editor.org/rfc/rfc1951.html)
@@ -173,23 +185,24 @@ flowchart LR
 cost[0] = 0
 cost[i] = min(cost[i−1] + 13 + frame_bytes(single[i]),
               cost[i−2] + 13 + frame_bytes(pair[i−1, i]))
-第二项只用于允许合并且已经试压的相邻区间。
+此处为常规分包。第二项只用于允许合并且已经试压的相邻区间。
+大 STORED 帧单独计入总大小，每帧另有 17 字节头。
 ```
 
 ```text
-全局头       "APKRPL04" (8 B) | 原 APK 长度 (u64 LE)
-分包 0       mode:u8 | APK 输出长度:u32 | 解帧长度:u32 | 帧长:u32 | Zstd 帧
-分包 1       mode:u8 | APK 输出长度:u32 | 解帧长度:u32 | 帧长:u32 | Zstd 帧
+全局头       "APKRPL04" 或 "APKRPL05" (8 B) | 原 APK 长度 (u64 LE)
+常规分包     mode:u8 | APK 输出长度:u32 | 解帧长度:u32 | 帧长:u32 | Zstd 帧
+大 STORED    68:u8   | APK 输出长度:u64 | 帧长:u64 | Zstd 帧（v5）
 …
 分列帧解开   前六列长度 (6 × u32 LE)
              | 记录 | 原样字节 | 块头 | 连续数/标签 | 长度/旁列 | 距离 | 字面量
 ```
 
-所有多字节整数采用小端。每包一个带内容长度和校验和的 Zstd 帧。模式 0 表示原字节，64–67 表示四种纯字节重排，分列模式按 `1 + distance_mode + 4 × sequence_mode + 16 × literal_bits` 编号。单包最多还原 8 MiB APK，解帧后的列数据最多 16 MiB。客户端检查长度、帧边界、列消耗、总输出和 EOF。当前编码器写 v4，解码器还可读取 v1–v3；旧全局单帧格式在流式读取时可能暂存列数据。[v4 实现](src/packet.rs) · [兼容解码](src/global.rs) · [Zstandard 帧格式](https://www.rfc-editor.org/rfc/rfc8878.html)
+所有多字节整数采用小端。每包一个带内容长度和校验和的 Zstd 帧。模式 0 表示原字节，64–67 表示四种纯字节重排，分列模式按 `1 + distance_mode + 4 × sequence_mode + 16 × literal_bits` 编号。这些常规包最多还原 8 MiB APK，解帧后的列数据最多 16 MiB。模式 68 只携带一个大 STORED 条目或其连续切片，输出和压缩长度均为 64 位。只有出现模式 68 才写 v5，其余 APK 继续写 v4。0.5.0 客户端支持 v1–v5，商店向支持 v5 的客户端分发新格式。旧全局单帧格式在流式读取时可能暂存列数据。[分包格式](src/packet.rs) · [STORED 解帧](src/stored.rs) · [兼容解码](src/global.rs)
 
 ### 客户端如何并行和流式还原
 
-调用线程同步处理首包，立即将结果交给写入方。之后读入独立帧，工作线程并行解帧、逆排列、用原码表重写 DEFLATE 位。排在后面的分包即使先算完，也会等前面的输出提交后再写。输入只需支持顺序读，输出只需支持顺序写。
+顺序流接口同步处理首包并立即写出。后续常规分包由工作线程并行解码，调用线程按 APK 字节顺序写出。任一分包解完即可归还临时缓冲预算，排队的结果只按输出字节数占用预算，直到写入完成。预算和在途名额足够时就可以继续读入下一包。遇到大 STORED 帧时先提交在途输出，再用两个 128 KiB 缓冲区逐块读写。边下载边还原、直接写入安装会话均可使用这条路径。[顺序流调度](src/packet.rs) · [抖音顺序流真机实测](benchmarks/android/frame-scheduling.md#抖音顺序流的分阶段记账)
 
 ```mermaid
 sequenceDiagram
@@ -200,11 +213,20 @@ sequenceDiagram
     IO->>Out: 同步还原并写出包 0
     IO->>A: 包 1
     IO->>B: 包 2
-    B-->>IO: 包 2 已完成，等待包 1
+    B-->>IO: 包 2 已解完，归还临时缓冲预算
+    IO->>B: 若预算足够，提交包 3
     A-->>IO: 包 1 已完成
-    IO->>Out: 写包 1，释放其预算
-    IO->>Out: 写包 2，释放其预算
+    IO->>Out: 写包 1，释放输出预算
+    IO->>Out: 写包 2，释放输出预算
 ```
+
+在 Android、Linux 和 macOS 上，CLI 对落盘的 v5 下载包使用本地文件接口。调度器顺序读取帧头，各工作线程直接读写各自的 APK 区间，因此帧可以乱序完成。任一帧写完就归还它预留的内存，只要预算和任务名额足够，就立即提交下一帧。`--threads` 控制工作线程数，已提交且尚未完成的帧数最多为 `min(2 × 工作线程数, 16)`。[本地文件调度](src/file_restore.rs)
+
+例如，在 32 MiB 预算下，帧 A 预留 20 MiB，帧 B 预留 10 MiB。B 先写完，可用预算从 2 MiB 回到 12 MiB。这时需要 8 MiB 的帧 C 就能开始，A 可以继续解码。
+
+大 STORED 帧的内存预留包括 Zstd 窗口和 I/O 缓冲。当这两项之和超过共享预算时，该帧独占预算。22 级整条目单帧的窗口可达 **128 MiB**，进程峰值 RSS 可能超过默认的 40 MiB 分包预算。
+
+例如，8 MiB 窗口的大 STORED 帧为并行调度预留 8.25 MiB。四个这样的帧同时运行需要至少 33 MiB 共享预算，并且 `--threads` 至少为 4。32 MiB 窗口的两个帧并行需要 64.5 MiB，CLI 可传 `--buffer-mib 65`。
 
 ```text
 原字节包预留   = 压缩帧长 + APK 输出长
@@ -213,62 +235,63 @@ sequenceDiagram
 在途预留之和  ≤ 本次还原的共享预算
 ```
 
-默认 32 MiB 是分包缓冲预算，进程 RSS 还包括线程栈、分配器和 Zstd 上下文。工作线程在解帧后释放压缩输入，再分配重放输出。较大缓冲使用匿名映射，用完后归还操作系统。v4 顺序还原的辅助临时文件为 **0 字节**，若写入磁盘仍须为最终 APK 预留空间。短读、短写和输出背压由流接口处理。[缓冲分配和有序提交](src/packet.rs)
+默认 40 MiB 是分包缓冲预算，进程 RSS 还包括线程栈、分配器和 Zstd 上下文。常规分包在解帧后释放压缩输入，再分配重放输出。较大缓冲使用匿名映射，用完后归还操作系统。v4/v5 还原的辅助临时文件为 **0 字节**，写入磁盘时须为最终 APK 预留空间。短读、短写和输出背压由流接口处理。[缓冲分配和有序提交](src/packet.rs)
 
 ## 真机基准
 
-同一组已签名 base APK，两种服务端均用 Zstd 1.5.7、等级 19。直接 Zstd 使用一个帧和一个解压线程，StorePack 使用 v4 分包、4 个工作线程和 32 MiB 共享预算。两者均在同一台 REDMI K80 Ultra（Android 17，ARM64）上从文件读取并写回 APK。下表采用原应用清单中包名精确匹配的 20 款样本。
+21 份已签名的 base APK，统一采用 Zstd 1.5.7、等级 19。下表比较直接 Zstd、微软 preflate-rs 和 StorePack 0.5.0 默认顺序流。中国版亚马逊单列展示，商店体积收益和 CDN 估算沿用其余 20 款应用。详细记录同时列出 StorePack 0.4.0 和各方案的资源占用。[逐应用对照](benchmarks/android/three-way.md)
 
 <!-- android-benchmark-start -->
 
-20 款应用各下载一次，原始 APK 合计 **3,777.17 MiB**，直接 Zstd 为 **3,511.60 MiB**，StorePack 为 **3,212.65 MiB**。相对原包节省 **14.95%**，相对直接 Zstd 再省 **298.95 MiB（8.51%）**。按应用配对，冷读还原额外耗时的中位数为 **247 ms**。
+20 款应用各下载一次，原始 APK 合计 **3,777.17 MiB**，直接 Zstd 为 **3,511.60 MiB**，StorePack 0.5.0 为 **3,212.49 MiB**。相对原包节省 **14.95%**，相对直接 Zstd 再省 **299.10 MiB（8.52%）**。先计算同一应用、同一轮相对 Zstd 的额外耗时，再按应用取中位数，冷读为 **242 ms**，热读为 **287 ms**。
 
-| 应用 | 版本 | 原包 MiB | Zstd MiB | StorePack MiB | 较 Zstd 节省 | 冷读 Zstd ms | 冷读 StorePack ms |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| WPS Office | 26.11.2 | 169.55 | 154.56 | 139.30 | 9.88% | 231 | 417 |
-| 唯品会 | 9.89.7 | 99.52 | 90.38 | 79.78 | 11.73% | 147 | 221 |
-| 钉钉 | 9.0.10 | 365.89 | 321.48 | 303.78 | 5.51% | 532 | 1015 |
-| 百度地图 | 22.3.0 | 218.24 | 204.50 | 187.52 | 8.30% | 306 | 466 |
-| 番茄小说 | 7.4.7.32 | 146.41 | 136.25 | 124.11 | 8.91% | 212 | 454 |
-| 支付宝 | 12.12.62.8000 | 178.10 | 176.01 | 163.16 | 7.30% | 237 | 510 |
-| 京东 | 16.2.50 | 76.49 | 72.27 | 67.41 | 6.73% | 122 | 197 |
-| 网易云音乐 | 9.6.40 | 160.51 | 149.68 | 137.18 | 8.35% | 230 | 481 |
-| 美团外卖 | 8.87.2 | 61.64 | 58.86 | 52.91 | 10.11% | 93 | 155 |
-| 美团 | 12.71.202 | 84.43 | 77.72 | 71.20 | 8.39% | 128 | 260 |
-| 微博 | 16.12.1 | 181.01 | 165.84 | 153.20 | 7.62% | 246 | 427 |
-| 快手 | 14.11.10.51626 | 182.33 | 174.96 | 160.74 | 8.13% | 242 | 507 |
-| 今日头条 | 19.5.0 | 203.39 | 183.92 | 167.04 | 9.18% | 287 | 577 |
-| 抖音 | 41.5.0 | 338.92 | 318.23 | 293.01 | 7.93% | 484 | 1086 |
-| 淘宝 | 10.69.0 | 73.72 | 69.50 | 63.19 | 9.07% | 114 | 212 |
-| 微信 | 8.0.80 | 273.06 | 262.38 | 236.49 | 9.87% | 375 | 920 |
-| QQ | 9.3.90 | 384.05 | 362.69 | 335.95 | 7.37% | 520 | 1160 |
-| QQ 浏览器 | 20.8.7.7039 | 168.27 | 155.58 | 141.67 | 8.94% | 246 | 498 |
-| 喜马拉雅 | 9.5.37.3 | 168.49 | 158.21 | 141.85 | 10.34% | 237 | 415 |
-| 哔哩哔哩 | 9.22.0 | 243.17 | 218.59 | 193.17 | 11.63% | 383 | 720 |
+微软 preflate-rs 0.8.0 + Zstd 19 在 16/21 款上完成逐字节还原。其冷读耗时为单次测量，直接 Zstd 和 StorePack 取原六轮中位数。剔除中国版亚马逊后，在三种方案均成功的 15 款上，相对直接 Zstd，preflate-rs 合计节省 **3.94%**，StorePack 节省 **8.61%**。
 
-每款每项先取六轮中位数，再对所有应用取中位数。「单轮最高」取全部正式资源轮次的最大值。
+| 应用 | 版本 | 原包 MiB | Zstd MiB | StorePack 0.5.0 MiB | StorePack 较 Zstd 节省 | preflate-rs MiB | 冷读 Zstd ms | 冷读 StorePack ms | 冷读 preflate-rs ms（单次） |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| WPS Office | 26.11.2 | 169.55 | 154.56 | 139.40 | 9.81% | 140.57 | 269 | 427 | 10003 |
+| 唯品会 | 9.89.7 | 99.52 | 90.38 | 79.78 | 11.73% | 73.98 | 169 | 232 | 10624 |
+| 钉钉 | 9.0.10 | 365.89 | 321.48 | 303.99 | 5.44% | 318.68 | 554 | 841 | 2175 |
+| 百度地图 | 22.3.0 | 218.24 | 204.50 | 187.51 | 8.31% | 编码失败 | 321 | 485 | — |
+| 番茄小说 | 7.4.7.32 | 146.41 | 136.25 | 124.11 | 8.91% | 133.90 | 224 | 402 | 1219 |
+| 支付宝 | 12.12.62.8000 | 178.10 | 176.01 | 163.16 | 7.30% | 175.61 | 281 | 537 | 1340 |
+| 京东 | 16.2.50 | 76.49 | 72.27 | 67.41 | 6.73% | 71.81 | 117 | 237 | 831 |
+| 网易云音乐 | 9.6.40 | 160.51 | 149.68 | 137.18 | 8.35% | 编码失败 | 229 | 488 | — |
+| 美团外卖 | 8.87.2 | 61.64 | 58.86 | 52.91 | 10.11% | 48.57 | 107 | 186 | 5576 |
+| 美团 | 12.71.202 | 84.43 | 77.72 | 71.20 | 8.39% | 76.43 | 137 | 297 | 743 |
+| 微博 | 16.12.1 | 181.01 | 165.84 | 153.24 | 7.60% | 编码失败 | 276 | 543 | — |
+| 快手 | 14.11.10.51626 | 182.33 | 174.96 | 160.74 | 8.13% | 172.86 | 263 | 575 | 1673 |
+| 今日头条 | 19.5.0 | 203.39 | 183.92 | 167.01 | 9.19% | 183.59 | 298 | 661 | 1058 |
+| 抖音 | 41.5.0 | 338.92 | 318.23 | 293.04 | 7.92% | 317.88 | 449 | 1076 | 1617 |
+| 淘宝 | 10.69.0 | 73.72 | 69.50 | 63.19 | 9.07% | 68.72 | 128 | 244 | 617 |
+| 微信 | 8.0.80 | 273.06 | 262.38 | 236.49 | 9.87% | 编码失败 | 367 | 793 | — |
+| QQ | 9.3.90 | 384.05 | 362.69 | 335.40 | 7.53% | 编码失败 | 512 | 1055 | — |
+| QQ 浏览器 | 20.8.7.7039 | 168.27 | 155.58 | 141.67 | 8.94% | 154.29 | 258 | 485 | 2046 |
+| 喜马拉雅 | 9.5.37.3 | 168.49 | 158.21 | 141.85 | 10.34% | 153.69 | 274 | 449 | 3078 |
+| 哔哩哔哩 | 9.22.0 | 243.17 | 218.59 | 193.23 | 11.60% | 182.66 | 406 | 719 | 18026 |
+| 亚马逊购物（中国版） | 31.25.1.600 | 35.90 | 23.42 | 22.76 | 2.80% | 21.42 | 89 | 82 | 1253 |
+
+**21 款真机样本的资源占用。** 直接 Zstd 和 StorePack 的典型值先取每款六轮中位数，再跨应用取中位数。preflate-rs 的典型值取各款单次冷读峰值的中位数。单轮最高值取各方案已采集的最大值。
 
 | 输入缓存 | 解码器 | 典型峰值 CPU | 单轮最高 CPU | 典型峰值 RSS | 单轮最高 RSS |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 冷读 | Zstd · 单线程 | 100.0% | 100.0% | 10.66 MiB | 10.90 MiB |
-| 冷读 | StorePack · 4 个工作线程 | 455.2% | 495.4% | 29.56 MiB | 32.30 MiB |
-| 热读 | Zstd · 单线程 | 100.0% | 100.0% | 10.80 MiB | 11.07 MiB |
-| 热读 | StorePack · 4 个工作线程 | 454.1% | 490.0% | 29.87 MiB | 32.11 MiB |
+| 冷读 | 直接 Zstd | 100.0% | 100.0% | 10.66 MiB | 11.04 MiB |
+| 冷读 | StorePack 0.5.0 | 483.0% | 498.1% | 35.16 MiB | 40.35 MiB |
+| 冷读（单次） | preflate-rs | 100.0% | 321.7% | 268.92 MiB | 335.68 MiB |
+| 热读 | 直接 Zstd | 100.0% | 100.0% | 10.78 MiB | 11.12 MiB |
+| 热读 | StorePack 0.5.0 | 477.9% | 497.1% | 35.66 MiB | 41.90 MiB |
+
+preflate-rs 的 RSS 统计覆盖 16 款成功还原的应用，CPU 统计覆盖其中有调度记录的 14 款。
 
 <!-- android-benchmark-end -->
 
-冷读要求输入文件页缓存驻留率为 0%，热读要求 100%。还原计时从打开文件至完成所有写入，排除 ADB 传输和后续同步落盘。耗时与资源分别测量，每批每款每种配置预热一次，正式测六轮，每轮均在手机上逐字节验证。峰值 CPU 为进程在任意连续 20 ms 内的最高调度占用，100% 代表一个逻辑核；4 个工作线程可以和负责读写的调用线程同时执行。峰值内存为内核报告的进程 RSS 高水位。[逐轮数据与复现方法](benchmarks/android/README.md)
+测试在同一台 REDMI K80 Ultra（Android 17、ARM64）上进行。直接 Zstd 和两版 StorePack 在冷、热读下各跑六轮，轮换执行顺序。preflate-rs 单独取一次冷读。冷读实测输入页驻留率为 0%，热读为 100%。计时从打开文件至完成顺序写入，同步刷盘另计。峰值 RSS 取进程内存高水位，峰值 CPU 取所有线程在任意连续 20 ms 内的最高调度占用，100% 对应一个逻辑核。每个入表耗时均对应一次与原 APK 逐字节一致的还原。[测量方法与逐轮记录](benchmarks/android/README.md)
 
-| Mac 大包样本 | 原包 MiB | 直接 Zstd MiB | StorePack MiB | 直接 Zstd 还原 | StorePack 还原 | StorePack 峰值 RSS |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 王者荣耀 12.1.1.1 | 1,667.04 | 1,551.90 | 1,518.87 | 554 ms | 708 ms | 34.3 MiB |
-| 2 GiB 合成容量样本 | 2,064.00 | 1,580.74 | 1,548.22 | 458 ms | 799 ms | 34.8 MiB |
-
-Mac 数据来自 Apple M5 Pro，热缓存文件到文件五轮中位数，StorePack 使用 4 线程；王者荣耀使用 Zstd 19，合成样本使用 Zstd 3。合成样本在 ZIP 中加入可重复的 STORED 资源，适合验证超过 2 GiB 时的流式行为。[Mac 测量记录](benchmarks/macos-large.json)
+独立的容量测试用重复的 16 KiB 数据块生成一个 2 GiB 的 ZIP STORED 条目。两种布局都在 Mac 和 Android 上验证了完整还原，覆盖普通文件与顺序输入。该样本用于检验大文件偏移、流式输出和窗口内存，单独报告。[2 GiB 分块与单帧实测](benchmarks/android/stored-regression.md#2-gib-单条目压力测试)
 
 ### 哪些变换贡献了体积收益
 
-抖音 41.5.0，Zstd 19。所有组均保留 Huffman 字段分列、字面量按原始偏移择优和原字节压缩候选。每组均重新选择包边界，表中是完整分发文件大小。
+抖音 41.5.0，StorePack 0.4.0 的 v4 布局，Zstd 19。所有组均保留 Huffman 字段分列、字面量按原始偏移择优和原字节压缩候选。每组均重新选择包边界，表中是完整分发文件大小。
 
 | 连续数与长度紧凑编码 | 距离紧凑编码 | 关闭纯复制区间重排 | 开启纯复制区间重排 |
 | --- | --- | ---: | ---: |
@@ -277,7 +300,7 @@ Mac 数据来自 Apple M5 Pro，热缓存文件到文件五轮中位数，StoreP
 | 关 | 开 | 298.239 MiB | 298.164 MiB |
 | 开 | 开 | 293.082 MiB | 293.006 MiB |
 
-单独检验字面量布局时，其余优化均开启。抖音按原顺序保存字面量得到 296.770 MiB，按字面量序号分列得到 296.723 MiB，按原始未压缩位置择优得到 293.006 MiB。王者荣耀相同三组分别为 1,526.312、1,525.927、1,518.871 MiB。匹配长度造成的位置跳跃会改变字面量所属的列，这正是两种分列实验的区别。[消融实验字节数](benchmarks/ablation.json)
+单独检验字面量布局时，其余优化均开启。抖音按原顺序保存字面量得到 296.770 MiB，按字面量序号分列得到 296.723 MiB，按原始未压缩位置择优得到 293.006 MiB。匹配长度造成的位置跳跃会改变字面量所属的列，这正是两种分列实验的区别。[消融实验字节数](benchmarks/ablation.json)
 
 ## 商店接入
 
@@ -287,7 +310,8 @@ Mac 数据来自 Apple M5 Pro，热缓存文件到文件五轮中位数，StoreP
 
 ```toml
 [dependencies]
-apk_replay = { package = "storepack-apk", git = "https://github.com/zzjzzj1/storepack-apk.git", tag = "v0.4.0" }
+# 使用本版本源码，路径按应用项目的位置设置
+apk_replay = { package = "storepack-apk", path = "../storepack-apk" }
 ```
 
 ```rust
@@ -306,11 +330,28 @@ fn restore_from_download(
 
 // 为多次下载复用同一线程池
 fn download_codec() -> io::Result<Codec> {
-    Codec::with_stream_budget(4, 32 << 20)
+    Codec::new(0)
 }
 ```
 
-`Codec::pack` 是服务端入口，可以持有完整输入、候选分包和压缩结果。`restore_stream` 适合手机端。全量内存接口 `restore` 和 `restore_into` 也可供能够提供完整输入/输出缓冲区的调用方使用。[Rust 公共接口](src/lib.rs)
+`Codec::pack` 使用默认分帧策略。服务端用 `Codec::for_packing(0)` 自动选择编码线程数，可显式传入 `PackOptions`。手机客户端可根据输入来源选择顺序流或本地文件接口。全量内存接口 `restore` 和 `restore_into` 适合调用方已经持有完整缓冲区的情况。[Rust 公共接口](src/lib.rs)
+
+```rust
+use apk_replay::{Codec, PackOptions};
+use std::{fs::File, io};
+
+fn pack_for_size(codec: &Codec, apk: &[u8]) -> io::Result<Vec<u8>> {
+    let options = PackOptions { level: 22, chunk_stored: false };
+    let (wire, _) = codec.pack_with_options(apk, options)?;
+    Ok(wire)
+}
+
+#[cfg(unix)]
+fn restore_local(codec: &Codec, download: &File, empty_output: &File, limit: usize)
+    -> io::Result<usize> {
+    codec.restore_file(download, empty_output, limit)
+}
+```
 
 ### C / JNI
 
@@ -321,7 +362,12 @@ int restore_download(apk_replay_read_fn read_fn, void *source,
                      apk_replay_write_fn write_fn, void *sink,
                      uint64_t apk_limit, uint64_t *written) {
     return apk_replay_restore_stream(read_fn, source, write_fn, sink,
-                                     apk_limit, 4, 32u << 20, written);
+                                     apk_limit, 0, 0, written);
+}
+
+// 已下载到磁盘，两端为可定位的普通文件，输出文件为空且可写
+int restore_local(int input_fd, int output_fd, uint64_t apk_limit, uint64_t *written) {
+    return apk_replay_restore_fds(input_fd, output_fd, apk_limit, 0, 0, written);
 }
 ```
 

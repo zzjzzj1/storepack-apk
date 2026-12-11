@@ -1,0 +1,2507 @@
+{
+  "douyin_legacy_client": {
+    "before": "0.4.0 v4 callback",
+    "after": "0.5.0 v5 file",
+    "old_wire_bytes": 307239130,
+    "new_wire_bytes": 307274949,
+    "states": [
+      "state start   temperature: 367 Thermal Status: 0",
+      "state end   temperature: 367 Thermal Status: 0"
+    ],
+    "trials": [
+      {
+        "round": 0,
+        "scheduler": "before",
+        "resident_pages": 75010,
+        "total_pages": 75010,
+        "restore_ms": 1104.156,
+        "synced_ms": 1324.341,
+        "rss_kib": 33828,
+        "process_cpu_ns": 3536094996,
+        "verified": true
+      },
+      {
+        "round": 0,
+        "scheduler": "after",
+        "resident_pages": 75019,
+        "total_pages": 75019,
+        "restore_ms": 967.849,
+        "synced_ms": 1215.974,
+        "rss_kib": 32840,
+        "process_cpu_ns": 3511846459,
+        "verified": true
+      },
+      {
+        "round": 1,
+        "scheduler": "after",
+        "resident_pages": 75019,
+        "total_pages": 75019,
+        "restore_ms": 957.9,
+        "synced_ms": 1195.852,
+        "rss_kib": 34860,
+        "process_cpu_ns": 3486234161,
+        "verified": true
+      },
+      {
+        "round": 1,
+        "scheduler": "before",
+        "resident_pages": 75010,
+        "total_pages": 75010,
+        "restore_ms": 1090.882,
+        "synced_ms": 1311.453,
+        "rss_kib": 32000,
+        "process_cpu_ns": 3514184468,
+        "verified": true
+      },
+      {
+        "round": 2,
+        "scheduler": "before",
+        "resident_pages": 75010,
+        "total_pages": 75010,
+        "restore_ms": 1072.421,
+        "synced_ms": 1294.112,
+        "rss_kib": 32392,
+        "process_cpu_ns": 3508341151,
+        "verified": true
+      },
+      {
+        "round": 2,
+        "scheduler": "after",
+        "resident_pages": 75019,
+        "total_pages": 75019,
+        "restore_ms": 963.397,
+        "synced_ms": 1217.358,
+        "rss_kib": 32728,
+        "process_cpu_ns": 3476307867,
+        "verified": true
+      },
+      {
+        "round": 3,
+        "scheduler": "after",
+        "resident_pages": 75019,
+        "total_pages": 75019,
+        "restore_ms": 965.73,
+        "synced_ms": 1208.181,
+        "rss_kib": 32180,
+        "process_cpu_ns": 3484042225,
+        "verified": true
+      },
+      {
+        "round": 3,
+        "scheduler": "before",
+        "resident_pages": 75010,
+        "total_pages": 75010,
+        "restore_ms": 1084.312,
+        "synced_ms": 1307.923,
+        "rss_kib": 35040,
+        "process_cpu_ns": 3506816144,
+        "verified": true
+      },
+      {
+        "round": 4,
+        "scheduler": "before",
+        "resident_pages": 75010,
+        "total_pages": 75010,
+        "restore_ms": 1086.36,
+        "synced_ms": 1313.051,
+        "rss_kib": 33240,
+        "process_cpu_ns": 3516333766,
+        "verified": true
+      },
+      {
+        "round": 4,
+        "scheduler": "after",
+        "resident_pages": 75019,
+        "total_pages": 75019,
+        "restore_ms": 964.253,
+        "synced_ms": 1205.795,
+        "rss_kib": 31160,
+        "process_cpu_ns": 3492396684,
+        "verified": true
+      },
+      {
+        "round": 5,
+        "scheduler": "after",
+        "resident_pages": 75019,
+        "total_pages": 75019,
+        "restore_ms": 961.573,
+        "synced_ms": 1203.409,
+        "rss_kib": 31592,
+        "process_cpu_ns": 3490178172,
+        "verified": true
+      },
+      {
+        "round": 5,
+        "scheduler": "before",
+        "resident_pages": 75010,
+        "total_pages": 75010,
+        "restore_ms": 1072.649,
+        "synced_ms": 1298.154,
+        "rss_kib": 33420,
+        "process_cpu_ns": 3535950621,
+        "verified": true
+      },
+      {
+        "round": 6,
+        "scheduler": "before",
+        "resident_pages": 75010,
+        "total_pages": 75010,
+        "restore_ms": 1062.028,
+        "synced_ms": 1286.447,
+        "rss_kib": 34448,
+        "process_cpu_ns": 3509459963,
+        "verified": true
+      },
+      {
+        "round": 6,
+        "scheduler": "after",
+        "resident_pages": 75019,
+        "total_pages": 75019,
+        "restore_ms": 959.279,
+        "synced_ms": 1200.375,
+        "rss_kib": 31876,
+        "process_cpu_ns": 3481744458,
+        "verified": true
+      },
+      {
+        "round": 7,
+        "scheduler": "after",
+        "resident_pages": 75019,
+        "total_pages": 75019,
+        "restore_ms": 958.366,
+        "synced_ms": 1210.679,
+        "rss_kib": 31564,
+        "process_cpu_ns": 3478711416,
+        "verified": true
+      },
+      {
+        "round": 7,
+        "scheduler": "before",
+        "resident_pages": 75010,
+        "total_pages": 75010,
+        "restore_ms": 1083.372,
+        "synced_ms": 1308.736,
+        "rss_kib": 30852,
+        "process_cpu_ns": 3545011591,
+        "verified": true
+      },
+      {
+        "round": 8,
+        "scheduler": "before",
+        "resident_pages": 75010,
+        "total_pages": 75010,
+        "restore_ms": 1090.494,
+        "synced_ms": 1314.709,
+        "rss_kib": 34132,
+        "process_cpu_ns": 3539797231,
+        "verified": true
+      },
+      {
+        "round": 8,
+        "scheduler": "after",
+        "resident_pages": 75019,
+        "total_pages": 75019,
+        "restore_ms": 959.543,
+        "synced_ms": 1209.492,
+        "rss_kib": 32904,
+        "process_cpu_ns": 3484760344,
+        "verified": true
+      }
+    ],
+    "paired_summary": {
+      "pairs": 8,
+      "faster": 8,
+      "paired_ms_saved_median": 120.344,
+      "paired_pct_saved_median": 11.088,
+      "groups": {
+        "before": {
+          "restore_ms_median": 1083.842,
+          "synced_ms_median": 1308.33,
+          "peak_rss_kib": 35040,
+          "average_active_cpus_median": 3.259
+        },
+        "after": {
+          "restore_ms_median": 960.558,
+          "synced_ms_median": 1206.988,
+          "peak_rss_kib": 34860,
+          "average_active_cpus_median": 3.63
+        }
+      }
+    }
+  },
+  "date": "2026-12-11",
+  "device": "REDMI K80 Ultra",
+  "android": 17,
+  "abi": "arm64-v8a",
+  "threads": 4,
+  "buffer_bytes": 33554432,
+  "apk_zstd_level": 19,
+  "synthetic_zstd_level": 22,
+  "conditions": "Completion of local file writes, excluding fdatasync, byte checks and USB transfers. Warm input residency verified with mincore. In paired tests round 0 is the warm-up; AB and BA orders alternate in measured rounds. v4 checks and alternate layouts have one correctness run.",
+  "android_library_sha256": {
+    "before": "37073baf04fd889c4a167766950eea61f55146e4b9b0772534920077b24a8359",
+    "after": "732a96183a42df6c0ae629a688459b5bed5447770fdaab08e8745ae98e5488b1"
+  },
+  "applications": [
+    {
+      "name": "WPS Office",
+      "package": "cn.wps.moffice_eng",
+      "version": "26.11.2",
+      "format": "v5",
+      "default": {
+        "wire_bytes": 146171750,
+        "wire_sha256": "b55f49124d54d96a3c89291b2ede0b35afa7d302374e3f277a281af3bb0ca509",
+        "output_bytes": 177790187,
+        "states": [
+          "state start   temperature: 349 Thermal Status: 0",
+          "state end   temperature: 349 Thermal Status: 0"
+        ],
+        "trials": [
+          {
+            "round": 0,
+            "scheduler": "after",
+            "resident_pages": 35687,
+            "total_pages": 35687,
+            "restore_ms": 423.144,
+            "synced_ms": 564.709,
+            "rss_kib": 33180,
+            "process_cpu_ns": 1527427555,
+            "verified": true
+          },
+          {
+            "round": 0,
+            "scheduler": "before",
+            "resident_pages": 35687,
+            "total_pages": 35687,
+            "restore_ms": 541.872,
+            "synced_ms": 675.206,
+            "rss_kib": 30600,
+            "process_cpu_ns": 1514262091,
+            "verified": true
+          },
+          {
+            "round": 1,
+            "scheduler": "before",
+            "resident_pages": 35687,
+            "total_pages": 35687,
+            "restore_ms": 560.223,
+            "synced_ms": 695.465,
+            "rss_kib": 29988,
+            "process_cpu_ns": 1528851389,
+            "verified": true
+          },
+          {
+            "round": 1,
+            "scheduler": "after",
+            "resident_pages": 35687,
+            "total_pages": 35687,
+            "restore_ms": 423.134,
+            "synced_ms": 563.17,
+            "rss_kib": 30984,
+            "process_cpu_ns": 1526775840,
+            "verified": true
+          },
+          {
+            "round": 2,
+            "scheduler": "after",
+            "resident_pages": 35687,
+            "total_pages": 35687,
+            "restore_ms": 422.055,
+            "synced_ms": 561.93,
+            "rss_kib": 32220,
+            "process_cpu_ns": 1523067526,
+            "verified": true
+          },
+          {
+            "round": 2,
+            "scheduler": "before",
+            "resident_pages": 35687,
+            "total_pages": 35687,
+            "restore_ms": 561.093,
+            "synced_ms": 694.639,
+            "rss_kib": 29048,
+            "process_cpu_ns": 1520803996,
+            "verified": true
+          },
+          {
+            "round": 3,
+            "scheduler": "before",
+            "resident_pages": 35687,
+            "total_pages": 35687,
+            "restore_ms": 561.695,
+            "synced_ms": 700.664,
+            "rss_kib": 28584,
+            "process_cpu_ns": 1513867370,
+            "verified": true
+          },
+          {
+            "round": 3,
+            "scheduler": "after",
+            "resident_pages": 35687,
+            "total_pages": 35687,
+            "restore_ms": 423.798,
+            "synced_ms": 560.399,
+            "rss_kib": 31072,
+            "process_cpu_ns": 1537596017,
+            "verified": true
+          },
+          {
+            "round": 4,
+            "scheduler": "after",
+            "resident_pages": 35687,
+            "total_pages": 35687,
+            "restore_ms": 426.362,
+            "synced_ms": 561.223,
+            "rss_kib": 30712,
+            "process_cpu_ns": 1542706219,
+            "verified": true
+          },
+          {
+            "round": 4,
+            "scheduler": "before",
+            "resident_pages": 35687,
+            "total_pages": 35687,
+            "restore_ms": 553.037,
+            "synced_ms": 685.723,
+            "rss_kib": 30920,
+            "process_cpu_ns": 1530348062,
+            "verified": true
+          }
+        ]
+      },
+      "paired_summary": {
+        "pairs": 4,
+        "faster": 4,
+        "paired_ms_saved_median": 137.493,
+        "paired_pct_saved_median": 24.51,
+        "groups": {
+          "before": {
+            "restore_ms_median": 560.658,
+            "synced_ms_median": 695.052,
+            "peak_rss_kib": 30920,
+            "average_active_cpus_median": 2.72
+          },
+          "after": {
+            "restore_ms_median": 423.466,
+            "synced_ms_median": 561.576,
+            "peak_rss_kib": 32220,
+            "average_active_cpus_median": 3.613
+          }
+        }
+      }
+    },
+    {
+      "name": "唯品会",
+      "package": "com.achievo.vipshop",
+      "version": "9.89.7",
+      "format": "v4",
+      "default": {
+        "wire_bytes": 83659510,
+        "wire_sha256": "de8cd81623364dca3349f94c33f080cdbc61422138662d63b05ccf0303736b7f",
+        "output_bytes": 104349977,
+        "states": [
+          "state start   temperature: 369 Thermal Status: 0",
+          "state end   temperature: 369 Thermal Status: 0"
+        ],
+        "trials": [
+          {
+            "round": 0,
+            "scheduler": "after",
+            "resident_pages": 20425,
+            "total_pages": 20425,
+            "restore_ms": 267.794,
+            "synced_ms": 337.005,
+            "rss_kib": 32452,
+            "process_cpu_ns": 927114557,
+            "verified": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "钉钉",
+      "package": "com.alibaba.android.rimet",
+      "version": "9.0.10",
+      "format": "v5",
+      "default": {
+        "wire_bytes": 318753551,
+        "wire_sha256": "2ca471f202f00a4341cd510c571f1e3491c26829bb96052e29e0f78ecc81624d",
+        "output_bytes": 383658338,
+        "states": [
+          "state start   temperature: 349 Thermal Status: 0",
+          "state end   temperature: 356 Thermal Status: 0"
+        ],
+        "trials": [
+          {
+            "round": 0,
+            "scheduler": "before",
+            "resident_pages": 77821,
+            "total_pages": 77821,
+            "restore_ms": 991.955,
+            "synced_ms": 1205.392,
+            "rss_kib": 31052,
+            "process_cpu_ns": 2740648723,
+            "verified": true
+          },
+          {
+            "round": 0,
+            "scheduler": "after",
+            "resident_pages": 77821,
+            "total_pages": 77821,
+            "restore_ms": 757.877,
+            "synced_ms": 1009.512,
+            "rss_kib": 31872,
+            "process_cpu_ns": 2671339798,
+            "verified": true
+          },
+          {
+            "round": 1,
+            "scheduler": "after",
+            "resident_pages": 77821,
+            "total_pages": 77821,
+            "restore_ms": 726.671,
+            "synced_ms": 994.863,
+            "rss_kib": 32608,
+            "process_cpu_ns": 2573406330,
+            "verified": true
+          },
+          {
+            "round": 1,
+            "scheduler": "before",
+            "resident_pages": 77821,
+            "total_pages": 77821,
+            "restore_ms": 875.803,
+            "synced_ms": 1144.031,
+            "rss_kib": 31180,
+            "process_cpu_ns": 2420307643,
+            "verified": true
+          },
+          {
+            "round": 2,
+            "scheduler": "before",
+            "resident_pages": 77821,
+            "total_pages": 77821,
+            "restore_ms": 883.386,
+            "synced_ms": 1143.661,
+            "rss_kib": 31104,
+            "process_cpu_ns": 2373856939,
+            "verified": true
+          },
+          {
+            "round": 2,
+            "scheduler": "after",
+            "resident_pages": 77821,
+            "total_pages": 77821,
+            "restore_ms": 731.857,
+            "synced_ms": 977.66,
+            "rss_kib": 32012,
+            "process_cpu_ns": 2389145928,
+            "verified": true
+          },
+          {
+            "round": 3,
+            "scheduler": "after",
+            "resident_pages": 77821,
+            "total_pages": 77821,
+            "restore_ms": 690.87,
+            "synced_ms": 968.105,
+            "rss_kib": 32372,
+            "process_cpu_ns": 2433614864,
+            "verified": true
+          },
+          {
+            "round": 3,
+            "scheduler": "before",
+            "resident_pages": 77821,
+            "total_pages": 77821,
+            "restore_ms": 909.064,
+            "synced_ms": 1178.011,
+            "rss_kib": 31108,
+            "process_cpu_ns": 2452532137,
+            "verified": true
+          },
+          {
+            "round": 4,
+            "scheduler": "before",
+            "resident_pages": 77821,
+            "total_pages": 77821,
+            "restore_ms": 884.66,
+            "synced_ms": 1162.268,
+            "rss_kib": 30588,
+            "process_cpu_ns": 2407176913,
+            "verified": true
+          },
+          {
+            "round": 4,
+            "scheduler": "after",
+            "resident_pages": 77821,
+            "total_pages": 77821,
+            "restore_ms": 679.408,
+            "synced_ms": 949.01,
+            "rss_kib": 32140,
+            "process_cpu_ns": 2399837395,
+            "verified": true
+          }
+        ]
+      },
+      "whole_stored_entries": {
+        "wire_bytes": 318753520,
+        "wire_sha256": "a49f842173c1229b793139031830c1f8d4629b27299b8b96958448fc2973c62f",
+        "output_bytes": 383658338,
+        "states": [
+          "state start   temperature: 356 Thermal Status: 0",
+          "state end   temperature: 356 Thermal Status: 0"
+        ],
+        "trials": [
+          {
+            "round": 0,
+            "scheduler": "after",
+            "resident_pages": 77821,
+            "total_pages": 77821,
+            "restore_ms": 683.952,
+            "synced_ms": 949.323,
+            "rss_kib": 32720,
+            "process_cpu_ns": 2399789252,
+            "verified": true
+          }
+        ]
+      },
+      "paired_summary": {
+        "pairs": 4,
+        "faster": 4,
+        "paired_ms_saved_median": 178.39,
+        "paired_pct_saved_median": 20.177,
+        "groups": {
+          "before": {
+            "restore_ms_median": 884.023,
+            "synced_ms_median": 1153.149,
+            "peak_rss_kib": 31180,
+            "average_active_cpus_median": 2.709
+          },
+          "after": {
+            "restore_ms_median": 708.771,
+            "synced_ms_median": 972.882,
+            "peak_rss_kib": 32608,
+            "average_active_cpus_median": 3.527
+          }
+        }
+      }
+    },
+    {
+      "name": "百度地图",
+      "package": "com.baidu.BaiduMap",
+      "version": "22.3.0",
+      "format": "v5",
+      "default": {
+        "wire_bytes": 196619560,
+        "wire_sha256": "c6385f9c58523dfea60f1adb4c37d8f0a7f800d02d09fc9bd641d94364b52dbe",
+        "output_bytes": 228840167,
+        "states": [
+          "state start   temperature: 356 Thermal Status: 0",
+          "state end   temperature: 356 Thermal Status: 0"
+        ],
+        "trials": [
+          {
+            "round": 0,
+            "scheduler": "after",
+            "resident_pages": 48003,
+            "total_pages": 48003,
+            "restore_ms": 457.94,
+            "synced_ms": 632.154,
+            "rss_kib": 31172,
+            "process_cpu_ns": 1710091999,
+            "verified": true
+          },
+          {
+            "round": 0,
+            "scheduler": "before",
+            "resident_pages": 48003,
+            "total_pages": 48003,
+            "restore_ms": 588.272,
+            "synced_ms": 756.289,
+            "rss_kib": 28588,
+            "process_cpu_ns": 1704573649,
+            "verified": true
+          },
+          {
+            "round": 1,
+            "scheduler": "before",
+            "resident_pages": 48003,
+            "total_pages": 48003,
+            "restore_ms": 595.356,
+            "synced_ms": 761.13,
+            "rss_kib": 29124,
+            "process_cpu_ns": 1687080246,
+            "verified": true
+          },
+          {
+            "round": 1,
+            "scheduler": "after",
+            "resident_pages": 48003,
+            "total_pages": 48003,
+            "restore_ms": 453.289,
+            "synced_ms": 622.675,
+            "rss_kib": 31072,
+            "process_cpu_ns": 1704755447,
+            "verified": true
+          },
+          {
+            "round": 2,
+            "scheduler": "after",
+            "resident_pages": 48003,
+            "total_pages": 48003,
+            "restore_ms": 460.153,
+            "synced_ms": 635.707,
+            "rss_kib": 30868,
+            "process_cpu_ns": 1717284980,
+            "verified": true
+          },
+          {
+            "round": 2,
+            "scheduler": "before",
+            "resident_pages": 48003,
+            "total_pages": 48003,
+            "restore_ms": 591.197,
+            "synced_ms": 766.234,
+            "rss_kib": 28964,
+            "process_cpu_ns": 1716713465,
+            "verified": true
+          },
+          {
+            "round": 3,
+            "scheduler": "before",
+            "resident_pages": 48003,
+            "total_pages": 48003,
+            "restore_ms": 605.274,
+            "synced_ms": 783.142,
+            "rss_kib": 29280,
+            "process_cpu_ns": 1704960988,
+            "verified": true
+          },
+          {
+            "round": 3,
+            "scheduler": "after",
+            "resident_pages": 48003,
+            "total_pages": 48003,
+            "restore_ms": 461.299,
+            "synced_ms": 626.46,
+            "rss_kib": 30656,
+            "process_cpu_ns": 1723499038,
+            "verified": true
+          },
+          {
+            "round": 4,
+            "scheduler": "after",
+            "resident_pages": 48003,
+            "total_pages": 48003,
+            "restore_ms": 465.419,
+            "synced_ms": 627.218,
+            "rss_kib": 31740,
+            "process_cpu_ns": 1734831306,
+            "verified": true
+          },
+          {
+            "round": 4,
+            "scheduler": "before",
+            "resident_pages": 48003,
+            "total_pages": 48003,
+            "restore_ms": 593.303,
+            "synced_ms": 777.827,
+            "rss_kib": 27496,
+            "process_cpu_ns": 1729279923,
+            "verified": true
+          }
+        ]
+      },
+      "paired_summary": {
+        "pairs": 4,
+        "faster": 4,
+        "paired_ms_saved_median": 136.555,
+        "paired_pct_saved_median": 22.976,
+        "groups": {
+          "before": {
+            "restore_ms_median": 594.33,
+            "synced_ms_median": 772.031,
+            "peak_rss_kib": 29280,
+            "average_active_cpus_median": 2.869
+          },
+          "after": {
+            "restore_ms_median": 460.726,
+            "synced_ms_median": 626.839,
+            "peak_rss_kib": 31740,
+            "average_active_cpus_median": 3.734
+          }
+        }
+      }
+    },
+    {
+      "name": "番茄小说",
+      "package": "com.dragon.read",
+      "version": "7.4.7.32",
+      "format": "v4",
+      "default": {
+        "wire_bytes": 130137743,
+        "wire_sha256": "a730a569eecf49baa9914543f2fd7fbe39b79e80d65df1da1f186ebfe22cfb6a",
+        "output_bytes": 153523611,
+        "states": [
+          "state start   temperature: 369 Thermal Status: 0",
+          "state end   temperature: 369 Thermal Status: 0"
+        ],
+        "trials": [
+          {
+            "round": 0,
+            "scheduler": "after",
+            "resident_pages": 31772,
+            "total_pages": 31772,
+            "restore_ms": 489.834,
+            "synced_ms": 600.255,
+            "rss_kib": 31260,
+            "process_cpu_ns": 1505131538,
+            "verified": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "支付宝",
+      "package": "com.eg.android.AlipayGphone",
+      "version": "12.12.62.8000",
+      "format": "v4",
+      "default": {
+        "wire_bytes": 171089666,
+        "wire_sha256": "03db7fce22922a032f579760fad2b71efd5725f116b9b9f36d654322778800c7",
+        "output_bytes": 186753743,
+        "states": [
+          "state start   temperature: 369 Thermal Status: 0",
+          "state end   temperature: 369 Thermal Status: 0"
+        ],
+        "trials": [
+          {
+            "round": 0,
+            "scheduler": "after",
+            "resident_pages": 41770,
+            "total_pages": 41770,
+            "restore_ms": 563.078,
+            "synced_ms": 693.488,
+            "rss_kib": 30964,
+            "process_cpu_ns": 1934296085,
+            "verified": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "京东",
+      "package": "com.jingdong.app.mall",
+      "version": "16.2.50",
+      "format": "v4",
+      "default": {
+        "wire_bytes": 70685172,
+        "wire_sha256": "a3d23a5d823534ca270920b9d3345bf758cbd3f1a3436cdec7136bc1b04d01f5",
+        "output_bytes": 80202757,
+        "states": [
+          "state start   temperature: 369 Thermal Status: 0",
+          "state end   temperature: 369 Thermal Status: 0"
+        ],
+        "trials": [
+          {
+            "round": 0,
+            "scheduler": "after",
+            "resident_pages": 17258,
+            "total_pages": 17258,
+            "restore_ms": 225.107,
+            "synced_ms": 283.895,
+            "rss_kib": 30124,
+            "process_cpu_ns": 775884023,
+            "verified": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "网易云音乐",
+      "package": "com.netease.cloudmusic",
+      "version": "9.6.40",
+      "format": "v4",
+      "default": {
+        "wire_bytes": 143841019,
+        "wire_sha256": "f0299afb1e739fd68eae9364679a4b0153f9b905f4c90a3cd5dbd7502c30f1cd",
+        "output_bytes": 168303251,
+        "states": [
+          "state start   temperature: 369 Thermal Status: 0",
+          "state end   temperature: 369 Thermal Status: 0"
+        ],
+        "trials": [
+          {
+            "round": 0,
+            "scheduler": "after",
+            "resident_pages": 35118,
+            "total_pages": 35118,
+            "restore_ms": 486.911,
+            "synced_ms": 607.84,
+            "rss_kib": 30548,
+            "process_cpu_ns": 1529124230,
+            "verified": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "美团外卖",
+      "package": "com.sankuai.meituan.takeoutnew",
+      "version": "8.87.2",
+      "format": "v4",
+      "default": {
+        "wire_bytes": 55475789,
+        "wire_sha256": "cb7913eadf45cb02ad5d446eb9bd2db7afef523e6b0905e8c333d8f12e44713b",
+        "output_bytes": 64632545,
+        "states": [
+          "state start   temperature: 369 Thermal Status: 0",
+          "state end   temperature: 369 Thermal Status: 0"
+        ],
+        "trials": [
+          {
+            "round": 0,
+            "scheduler": "after",
+            "resident_pages": 13544,
+            "total_pages": 13544,
+            "restore_ms": 181.353,
+            "synced_ms": 238.094,
+            "rss_kib": 28744,
+            "process_cpu_ns": 639220774,
+            "verified": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "美团",
+      "package": "com.sankuai.meituan",
+      "version": "12.71.202",
+      "format": "v4",
+      "default": {
+        "wire_bytes": 74653834,
+        "wire_sha256": "0f63f48cf63bb423d4ebc68fd984a0d17272d9f9d4f165e4e9a72310a53363e9",
+        "output_bytes": 88527110,
+        "states": [
+          "state start   temperature: 369 Thermal Status: 0",
+          "state end   temperature: 369 Thermal Status: 0"
+        ],
+        "trials": [
+          {
+            "round": 0,
+            "scheduler": "after",
+            "resident_pages": 18227,
+            "total_pages": 18227,
+            "restore_ms": 299.938,
+            "synced_ms": 361.888,
+            "rss_kib": 31956,
+            "process_cpu_ns": 915132765,
+            "verified": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "微博",
+      "package": "com.sina.weibo",
+      "version": "16.12.1",
+      "format": "v5",
+      "default": {
+        "wire_bytes": 160679686,
+        "wire_sha256": "e024add1e4af1a34df604f07de1237c9c2f236b9476e349de9490579ccf4ccb5",
+        "output_bytes": 189801801,
+        "states": [
+          "state start   temperature: 356 Thermal Status: 0",
+          "state end   temperature: 357 Thermal Status: 0"
+        ],
+        "trials": [
+          {
+            "round": 0,
+            "scheduler": "before",
+            "resident_pages": 39229,
+            "total_pages": 39229,
+            "restore_ms": 589.969,
+            "synced_ms": 728.793,
+            "rss_kib": 27320,
+            "process_cpu_ns": 1651429913,
+            "verified": true
+          },
+          {
+            "round": 0,
+            "scheduler": "after",
+            "resident_pages": 39229,
+            "total_pages": 39229,
+            "restore_ms": 444.407,
+            "synced_ms": 594.609,
+            "rss_kib": 30200,
+            "process_cpu_ns": 1658007395,
+            "verified": true
+          },
+          {
+            "round": 1,
+            "scheduler": "after",
+            "resident_pages": 39229,
+            "total_pages": 39229,
+            "restore_ms": 448.312,
+            "synced_ms": 597.567,
+            "rss_kib": 27984,
+            "process_cpu_ns": 1663927852,
+            "verified": true
+          },
+          {
+            "round": 1,
+            "scheduler": "before",
+            "resident_pages": 39229,
+            "total_pages": 39229,
+            "restore_ms": 555.229,
+            "synced_ms": 698.974,
+            "rss_kib": 27680,
+            "process_cpu_ns": 1650156612,
+            "verified": true
+          },
+          {
+            "round": 2,
+            "scheduler": "before",
+            "resident_pages": 39229,
+            "total_pages": 39229,
+            "restore_ms": 549.332,
+            "synced_ms": 693.662,
+            "rss_kib": 30772,
+            "process_cpu_ns": 1683084932,
+            "verified": true
+          },
+          {
+            "round": 2,
+            "scheduler": "after",
+            "resident_pages": 39229,
+            "total_pages": 39229,
+            "restore_ms": 449.765,
+            "synced_ms": 589.872,
+            "rss_kib": 30908,
+            "process_cpu_ns": 1678483779,
+            "verified": true
+          },
+          {
+            "round": 3,
+            "scheduler": "after",
+            "resident_pages": 39229,
+            "total_pages": 39229,
+            "restore_ms": 471.103,
+            "synced_ms": 627.275,
+            "rss_kib": 30636,
+            "process_cpu_ns": 1754909613,
+            "verified": true
+          },
+          {
+            "round": 3,
+            "scheduler": "before",
+            "resident_pages": 39229,
+            "total_pages": 39229,
+            "restore_ms": 588.734,
+            "synced_ms": 738.844,
+            "rss_kib": 28636,
+            "process_cpu_ns": 1761030872,
+            "verified": true
+          },
+          {
+            "round": 4,
+            "scheduler": "before",
+            "resident_pages": 39229,
+            "total_pages": 39229,
+            "restore_ms": 622.512,
+            "synced_ms": 759.905,
+            "rss_kib": 28556,
+            "process_cpu_ns": 1838030141,
+            "verified": true
+          },
+          {
+            "round": 4,
+            "scheduler": "after",
+            "resident_pages": 39229,
+            "total_pages": 39229,
+            "restore_ms": 465.16,
+            "synced_ms": 616.36,
+            "rss_kib": 27752,
+            "process_cpu_ns": 1755406108,
+            "verified": true
+          }
+        ]
+      },
+      "paired_summary": {
+        "pairs": 4,
+        "faster": 4,
+        "paired_ms_saved_median": 112.274,
+        "paired_pct_saved_median": 19.618,
+        "groups": {
+          "before": {
+            "restore_ms_median": 571.982,
+            "synced_ms_median": 718.909,
+            "peak_rss_kib": 30772,
+            "average_active_cpus_median": 2.982
+          },
+          "after": {
+            "restore_ms_median": 457.462,
+            "synced_ms_median": 606.964,
+            "peak_rss_kib": 30908,
+            "average_active_cpus_median": 3.729
+          }
+        }
+      }
+    },
+    {
+      "name": "快手",
+      "package": "com.smile.gifmaker",
+      "version": "14.11.10.51626",
+      "format": "v4",
+      "default": {
+        "wire_bytes": 168548231,
+        "wire_sha256": "1df5877c5e2ec143082275876ca7b8dcbf1c527383804e060b5770557c8dd61b",
+        "output_bytes": 191184882,
+        "states": [
+          "state start   temperature: 369 Thermal Status: 0",
+          "state end   temperature: 369 Thermal Status: 0"
+        ],
+        "trials": [
+          {
+            "round": 0,
+            "scheduler": "after",
+            "resident_pages": 41150,
+            "total_pages": 41150,
+            "restore_ms": 579.177,
+            "synced_ms": 715.748,
+            "rss_kib": 30716,
+            "process_cpu_ns": 1911872401,
+            "verified": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "今日头条",
+      "package": "com.ss.android.article.news",
+      "version": "19.5.0",
+      "format": "v5",
+      "default": {
+        "wire_bytes": 175122664,
+        "wire_sha256": "b2cca32943ba3bcac31c9793692495ee5cf59d7aea6f288b26bd74110a0ec484",
+        "output_bytes": 213266854,
+        "states": [
+          "state start   temperature: 357 Thermal Status: 0",
+          "state end   temperature: 357 Thermal Status: 0"
+        ],
+        "trials": [
+          {
+            "round": 0,
+            "scheduler": "after",
+            "resident_pages": 42755,
+            "total_pages": 42755,
+            "restore_ms": 611.11,
+            "synced_ms": 785.826,
+            "rss_kib": 30152,
+            "process_cpu_ns": 2297300690,
+            "verified": true
+          },
+          {
+            "round": 0,
+            "scheduler": "before",
+            "resident_pages": 42755,
+            "total_pages": 42755,
+            "restore_ms": 686.926,
+            "synced_ms": 858.848,
+            "rss_kib": 31624,
+            "process_cpu_ns": 2116340857,
+            "verified": true
+          },
+          {
+            "round": 1,
+            "scheduler": "before",
+            "resident_pages": 42755,
+            "total_pages": 42755,
+            "restore_ms": 685.392,
+            "synced_ms": 844.358,
+            "rss_kib": 32480,
+            "process_cpu_ns": 2094420316,
+            "verified": true
+          },
+          {
+            "round": 1,
+            "scheduler": "after",
+            "resident_pages": 42755,
+            "total_pages": 42755,
+            "restore_ms": 563.217,
+            "synced_ms": 726.891,
+            "rss_kib": 32520,
+            "process_cpu_ns": 2102055405,
+            "verified": true
+          },
+          {
+            "round": 2,
+            "scheduler": "after",
+            "resident_pages": 42755,
+            "total_pages": 42755,
+            "restore_ms": 567.363,
+            "synced_ms": 725.417,
+            "rss_kib": 31492,
+            "process_cpu_ns": 2128798218,
+            "verified": true
+          },
+          {
+            "round": 2,
+            "scheduler": "before",
+            "resident_pages": 42755,
+            "total_pages": 42755,
+            "restore_ms": 706.044,
+            "synced_ms": 848.219,
+            "rss_kib": 33088,
+            "process_cpu_ns": 2155061470,
+            "verified": true
+          },
+          {
+            "round": 3,
+            "scheduler": "before",
+            "resident_pages": 42755,
+            "total_pages": 42755,
+            "restore_ms": 772.112,
+            "synced_ms": 936.719,
+            "rss_kib": 32160,
+            "process_cpu_ns": 2337793856,
+            "verified": true
+          },
+          {
+            "round": 3,
+            "scheduler": "after",
+            "resident_pages": 42755,
+            "total_pages": 42755,
+            "restore_ms": 622.949,
+            "synced_ms": 786.722,
+            "rss_kib": 32808,
+            "process_cpu_ns": 2335828077,
+            "verified": true
+          },
+          {
+            "round": 4,
+            "scheduler": "after",
+            "resident_pages": 42755,
+            "total_pages": 42755,
+            "restore_ms": 624.579,
+            "synced_ms": 794.339,
+            "rss_kib": 29740,
+            "process_cpu_ns": 2312648089,
+            "verified": true
+          },
+          {
+            "round": 4,
+            "scheduler": "before",
+            "resident_pages": 42755,
+            "total_pages": 42755,
+            "restore_ms": 719.71,
+            "synced_ms": 881.492,
+            "rss_kib": 32904,
+            "process_cpu_ns": 2151251484,
+            "verified": true
+          }
+        ]
+      },
+      "paired_summary": {
+        "pairs": 4,
+        "faster": 4,
+        "paired_ms_saved_median": 130.428,
+        "paired_pct_saved_median": 18.572,
+        "groups": {
+          "before": {
+            "restore_ms_median": 712.877,
+            "synced_ms_median": 864.856,
+            "peak_rss_kib": 33088,
+            "average_active_cpus_median": 3.04
+          },
+          "after": {
+            "restore_ms_median": 595.156,
+            "synced_ms_median": 756.806,
+            "peak_rss_kib": 32808,
+            "average_active_cpus_median": 3.741
+          }
+        }
+      }
+    },
+    {
+      "name": "抖音",
+      "package": "com.ss.android.ugc.aweme",
+      "version": "41.5.0",
+      "format": "v5",
+      "default": {
+        "wire_bytes": 307274949,
+        "wire_sha256": "4d62b8e71911111bb9d5d64692f4b60c74b9bca2713713019ea9bd6344c7f75d",
+        "output_bytes": 355384609,
+        "states": [
+          "state start   temperature: 344 Thermal Status: 0",
+          "state end   temperature: 349 Thermal Status: 0"
+        ],
+        "trials": [
+          {
+            "round": 0,
+            "scheduler": "before",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 1090.04,
+            "synced_ms": 1327.239,
+            "rss_kib": 33744,
+            "process_cpu_ns": 3129032084,
+            "verified": true
+          },
+          {
+            "round": 0,
+            "scheduler": "after",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 850.293,
+            "synced_ms": 1093.155,
+            "rss_kib": 31740,
+            "process_cpu_ns": 3070750622,
+            "verified": true
+          },
+          {
+            "round": 1,
+            "scheduler": "after",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 849.505,
+            "synced_ms": 1100.291,
+            "rss_kib": 33188,
+            "process_cpu_ns": 3073093228,
+            "verified": true
+          },
+          {
+            "round": 1,
+            "scheduler": "before",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 1106.026,
+            "synced_ms": 1366.071,
+            "rss_kib": 32368,
+            "process_cpu_ns": 3140838555,
+            "verified": true
+          },
+          {
+            "round": 2,
+            "scheduler": "before",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 1085.406,
+            "synced_ms": 1341.396,
+            "rss_kib": 33128,
+            "process_cpu_ns": 3116962013,
+            "verified": true
+          },
+          {
+            "round": 2,
+            "scheduler": "after",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 860.806,
+            "synced_ms": 1122.003,
+            "rss_kib": 32116,
+            "process_cpu_ns": 3107826697,
+            "verified": true
+          },
+          {
+            "round": 3,
+            "scheduler": "after",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 855.892,
+            "synced_ms": 1121.132,
+            "rss_kib": 32752,
+            "process_cpu_ns": 3089116942,
+            "verified": true
+          },
+          {
+            "round": 3,
+            "scheduler": "before",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 1098.727,
+            "synced_ms": 1356.091,
+            "rss_kib": 34536,
+            "process_cpu_ns": 3159191682,
+            "verified": true
+          },
+          {
+            "round": 4,
+            "scheduler": "before",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 1093.727,
+            "synced_ms": 1350.597,
+            "rss_kib": 32884,
+            "process_cpu_ns": 3160631075,
+            "verified": true
+          },
+          {
+            "round": 4,
+            "scheduler": "after",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 852.669,
+            "synced_ms": 1113.309,
+            "rss_kib": 32152,
+            "process_cpu_ns": 3083666156,
+            "verified": true
+          },
+          {
+            "round": 5,
+            "scheduler": "after",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 862.983,
+            "synced_ms": 1126.702,
+            "rss_kib": 32700,
+            "process_cpu_ns": 3101679076,
+            "verified": true
+          },
+          {
+            "round": 5,
+            "scheduler": "before",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 1076.353,
+            "synced_ms": 1335.436,
+            "rss_kib": 32752,
+            "process_cpu_ns": 3132059565,
+            "verified": true
+          },
+          {
+            "round": 6,
+            "scheduler": "before",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 1104.371,
+            "synced_ms": 1361.83,
+            "rss_kib": 34360,
+            "process_cpu_ns": 3153518774,
+            "verified": true
+          },
+          {
+            "round": 6,
+            "scheduler": "after",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 858.237,
+            "synced_ms": 1117.706,
+            "rss_kib": 31128,
+            "process_cpu_ns": 3086151767,
+            "verified": true
+          },
+          {
+            "round": 7,
+            "scheduler": "after",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 930.671,
+            "synced_ms": 1151.49,
+            "rss_kib": 32612,
+            "process_cpu_ns": 2955354549,
+            "verified": true
+          },
+          {
+            "round": 7,
+            "scheduler": "before",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 1012.039,
+            "synced_ms": 1262.129,
+            "rss_kib": 32756,
+            "process_cpu_ns": 2958055304,
+            "verified": true
+          },
+          {
+            "round": 8,
+            "scheduler": "before",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 1176.262,
+            "synced_ms": 1427.747,
+            "rss_kib": 32944,
+            "process_cpu_ns": 3450163289,
+            "verified": true
+          },
+          {
+            "round": 8,
+            "scheduler": "after",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 865.151,
+            "synced_ms": 1120.462,
+            "rss_kib": 32096,
+            "process_cpu_ns": 3132976601,
+            "verified": true
+          },
+          {
+            "round": 9,
+            "scheduler": "after",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 933.956,
+            "synced_ms": 1185.773,
+            "rss_kib": 32604,
+            "process_cpu_ns": 3382545470,
+            "verified": true
+          },
+          {
+            "round": 9,
+            "scheduler": "before",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 1215.388,
+            "synced_ms": 1477.234,
+            "rss_kib": 32548,
+            "process_cpu_ns": 3541246460,
+            "verified": true
+          },
+          {
+            "round": 10,
+            "scheduler": "before",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 1230.813,
+            "synced_ms": 1491.793,
+            "rss_kib": 32876,
+            "process_cpu_ns": 3572350647,
+            "verified": true
+          },
+          {
+            "round": 10,
+            "scheduler": "after",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 1000.607,
+            "synced_ms": 1260.492,
+            "rss_kib": 32028,
+            "process_cpu_ns": 3648117273,
+            "verified": true
+          },
+          {
+            "round": 11,
+            "scheduler": "after",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 977.512,
+            "synced_ms": 1238.402,
+            "rss_kib": 33256,
+            "process_cpu_ns": 3553139401,
+            "verified": true
+          },
+          {
+            "round": 11,
+            "scheduler": "before",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 1218.021,
+            "synced_ms": 1468.625,
+            "rss_kib": 31204,
+            "process_cpu_ns": 3512152209,
+            "verified": true
+          },
+          {
+            "round": 12,
+            "scheduler": "before",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 1214.963,
+            "synced_ms": 1450.373,
+            "rss_kib": 32052,
+            "process_cpu_ns": 3531226486,
+            "verified": true
+          },
+          {
+            "round": 12,
+            "scheduler": "after",
+            "resident_pages": 75019,
+            "total_pages": 75019,
+            "restore_ms": 1038.304,
+            "synced_ms": 1300.577,
+            "rss_kib": 32312,
+            "process_cpu_ns": 3775236830,
+            "verified": true
+          }
+        ]
+      },
+      "paired_summary": {
+        "pairs": 12,
+        "faster": 12,
+        "paired_ms_saved_median": 240.784,
+        "paired_pct_saved_median": 21.366,
+        "groups": {
+          "before": {
+            "restore_ms_median": 1105.198,
+            "synced_ms_median": 1363.95,
+            "peak_rss_kib": 34536,
+            "average_active_cpus_median": 2.896
+          },
+          "after": {
+            "restore_ms_median": 864.067,
+            "synced_ms_median": 1124.352,
+            "peak_rss_kib": 33256,
+            "average_active_cpus_median": 3.617
+          }
+        }
+      }
+    },
+    {
+      "name": "淘宝",
+      "package": "com.taobao.taobao",
+      "version": "10.69.0",
+      "format": "v4",
+      "default": {
+        "wire_bytes": 66262085,
+        "wire_sha256": "682302fc840856062531ceea02d1f2c8cad6ff4b4f16643b43c5543a8abcd213",
+        "output_bytes": 77298702,
+        "states": [
+          "state start   temperature: 368 Thermal Status: 0",
+          "state end   temperature: 368 Thermal Status: 0"
+        ],
+        "trials": [
+          {
+            "round": 0,
+            "scheduler": "after",
+            "resident_pages": 16178,
+            "total_pages": 16178,
+            "restore_ms": 249.938,
+            "synced_ms": 306.995,
+            "rss_kib": 27156,
+            "process_cpu_ns": 773446397,
+            "verified": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "微信",
+      "package": "com.tencent.mm",
+      "version": "8.0.80",
+      "format": "v5",
+      "default": {
+        "wire_bytes": 247975916,
+        "wire_sha256": "dd1887d76885a1bc8e41606cf78c65b501f46df09b58640a03dbd064377ee069",
+        "output_bytes": 286319384,
+        "states": [
+          "state start   temperature: 357 Thermal Status: 0",
+          "state end   temperature: 357 Thermal Status: 0"
+        ],
+        "trials": [
+          {
+            "round": 0,
+            "scheduler": "before",
+            "resident_pages": 60541,
+            "total_pages": 60541,
+            "restore_ms": 961.8,
+            "synced_ms": 1156.895,
+            "rss_kib": 30004,
+            "process_cpu_ns": 2751278853,
+            "verified": true
+          },
+          {
+            "round": 0,
+            "scheduler": "after",
+            "resident_pages": 60541,
+            "total_pages": 60541,
+            "restore_ms": 704.668,
+            "synced_ms": 902.387,
+            "rss_kib": 32724,
+            "process_cpu_ns": 2674971152,
+            "verified": true
+          },
+          {
+            "round": 1,
+            "scheduler": "after",
+            "resident_pages": 60541,
+            "total_pages": 60541,
+            "restore_ms": 731.798,
+            "synced_ms": 942.239,
+            "rss_kib": 32320,
+            "process_cpu_ns": 2708616321,
+            "verified": true
+          },
+          {
+            "round": 1,
+            "scheduler": "before",
+            "resident_pages": 60541,
+            "total_pages": 60541,
+            "restore_ms": 935.768,
+            "synced_ms": 1139.318,
+            "rss_kib": 31156,
+            "process_cpu_ns": 2677613258,
+            "verified": true
+          },
+          {
+            "round": 2,
+            "scheduler": "before",
+            "resident_pages": 60541,
+            "total_pages": 60541,
+            "restore_ms": 890.806,
+            "synced_ms": 1088.451,
+            "rss_kib": 30236,
+            "process_cpu_ns": 2582722247,
+            "verified": true
+          },
+          {
+            "round": 2,
+            "scheduler": "after",
+            "resident_pages": 60541,
+            "total_pages": 60541,
+            "restore_ms": 690.312,
+            "synced_ms": 896.491,
+            "rss_kib": 32572,
+            "process_cpu_ns": 2588456244,
+            "verified": true
+          },
+          {
+            "round": 3,
+            "scheduler": "after",
+            "resident_pages": 60541,
+            "total_pages": 60541,
+            "restore_ms": 721.243,
+            "synced_ms": 930.784,
+            "rss_kib": 31940,
+            "process_cpu_ns": 2688340399,
+            "verified": true
+          },
+          {
+            "round": 3,
+            "scheduler": "before",
+            "resident_pages": 60541,
+            "total_pages": 60541,
+            "restore_ms": 921.456,
+            "synced_ms": 1130.757,
+            "rss_kib": 30468,
+            "process_cpu_ns": 2632538333,
+            "verified": true
+          },
+          {
+            "round": 4,
+            "scheduler": "before",
+            "resident_pages": 60541,
+            "total_pages": 60541,
+            "restore_ms": 897.24,
+            "synced_ms": 1112.557,
+            "rss_kib": 31412,
+            "process_cpu_ns": 2593256091,
+            "verified": true
+          },
+          {
+            "round": 4,
+            "scheduler": "after",
+            "resident_pages": 60541,
+            "total_pages": 60541,
+            "restore_ms": 702.707,
+            "synced_ms": 911.673,
+            "rss_kib": 32804,
+            "process_cpu_ns": 2615320453,
+            "verified": true
+          }
+        ]
+      },
+      "paired_summary": {
+        "pairs": 4,
+        "faster": 4,
+        "paired_ms_saved_median": 200.353,
+        "paired_pct_saved_median": 21.762,
+        "groups": {
+          "before": {
+            "restore_ms_median": 909.348,
+            "synced_ms_median": 1121.657,
+            "peak_rss_kib": 31412,
+            "average_active_cpus_median": 2.876
+          },
+          "after": {
+            "restore_ms_median": 711.975,
+            "synced_ms_median": 921.228,
+            "peak_rss_kib": 32804,
+            "average_active_cpus_median": 3.725
+          }
+        }
+      }
+    },
+    {
+      "name": "QQ",
+      "package": "com.tencent.mobileqq",
+      "version": "9.3.90",
+      "format": "v5",
+      "default": {
+        "wire_bytes": 351689557,
+        "wire_sha256": "9a32aa17a5ae81df5fdf7b4ee2b71ca5835fd3a92e451b862849be906b6cfbfa",
+        "output_bytes": 402707432,
+        "states": [
+          "state start   temperature: 360 Thermal Status: 0",
+          "state end   temperature: 360 Thermal Status: 0"
+        ],
+        "trials": [
+          {
+            "round": 0,
+            "scheduler": "after",
+            "resident_pages": 85862,
+            "total_pages": 85862,
+            "restore_ms": 892.839,
+            "synced_ms": 1164.937,
+            "rss_kib": 32732,
+            "process_cpu_ns": 3280092736,
+            "verified": true
+          },
+          {
+            "round": 0,
+            "scheduler": "before",
+            "resident_pages": 85862,
+            "total_pages": 85862,
+            "restore_ms": 1232.827,
+            "synced_ms": 1529.302,
+            "rss_kib": 30120,
+            "process_cpu_ns": 3434275593,
+            "verified": true
+          },
+          {
+            "round": 1,
+            "scheduler": "before",
+            "resident_pages": 85862,
+            "total_pages": 85862,
+            "restore_ms": 1260.503,
+            "synced_ms": 1542.639,
+            "rss_kib": 30112,
+            "process_cpu_ns": 3478043690,
+            "verified": true
+          },
+          {
+            "round": 1,
+            "scheduler": "after",
+            "resident_pages": 85862,
+            "total_pages": 85862,
+            "restore_ms": 890.504,
+            "synced_ms": 1176.07,
+            "rss_kib": 30648,
+            "process_cpu_ns": 3259906567,
+            "verified": true
+          },
+          {
+            "round": 2,
+            "scheduler": "after",
+            "resident_pages": 85862,
+            "total_pages": 85862,
+            "restore_ms": 883.304,
+            "synced_ms": 1169.115,
+            "rss_kib": 30444,
+            "process_cpu_ns": 3256239384,
+            "verified": true
+          },
+          {
+            "round": 2,
+            "scheduler": "before",
+            "resident_pages": 85862,
+            "total_pages": 85862,
+            "restore_ms": 1257.834,
+            "synced_ms": 1540.323,
+            "rss_kib": 29664,
+            "process_cpu_ns": 3450548760,
+            "verified": true
+          },
+          {
+            "round": 3,
+            "scheduler": "before",
+            "resident_pages": 85862,
+            "total_pages": 85862,
+            "restore_ms": 1265.577,
+            "synced_ms": 1538.157,
+            "rss_kib": 29944,
+            "process_cpu_ns": 3402075689,
+            "verified": true
+          },
+          {
+            "round": 3,
+            "scheduler": "after",
+            "resident_pages": 85862,
+            "total_pages": 85862,
+            "restore_ms": 904.962,
+            "synced_ms": 1168.847,
+            "rss_kib": 31036,
+            "process_cpu_ns": 3306068350,
+            "verified": true
+          },
+          {
+            "round": 4,
+            "scheduler": "after",
+            "resident_pages": 85862,
+            "total_pages": 85862,
+            "restore_ms": 907.168,
+            "synced_ms": 1189.289,
+            "rss_kib": 30664,
+            "process_cpu_ns": 3369116080,
+            "verified": true
+          },
+          {
+            "round": 4,
+            "scheduler": "before",
+            "resident_pages": 85862,
+            "total_pages": 85862,
+            "restore_ms": 1194.637,
+            "synced_ms": 1478.352,
+            "rss_kib": 30456,
+            "process_cpu_ns": 3285444306,
+            "verified": true
+          }
+        ]
+      },
+      "paired_summary": {
+        "pairs": 4,
+        "faster": 4,
+        "paired_ms_saved_median": 365.307,
+        "paired_pct_saved_median": 28.924,
+        "groups": {
+          "before": {
+            "restore_ms_median": 1259.168,
+            "synced_ms_median": 1539.24,
+            "peak_rss_kib": 30456,
+            "average_active_cpus_median": 2.747
+          },
+          "after": {
+            "restore_ms_median": 897.733,
+            "synced_ms_median": 1172.592,
+            "peak_rss_kib": 31036,
+            "average_active_cpus_median": 3.674
+          }
+        }
+      }
+    },
+    {
+      "name": "QQ 浏览器",
+      "package": "com.tencent.mtt",
+      "version": "20.8.7.7039",
+      "format": "v4",
+      "default": {
+        "wire_bytes": 148547831,
+        "wire_sha256": "f3f2bbe846792351c18ff9624e4c0df1ca506e9f8ca59fde90a167e0ebbc12f5",
+        "output_bytes": 176446115,
+        "states": [
+          "state start   temperature: 368 Thermal Status: 0",
+          "state end   temperature: 368 Thermal Status: 0"
+        ],
+        "trials": [
+          {
+            "round": 0,
+            "scheduler": "after",
+            "resident_pages": 36267,
+            "total_pages": 36267,
+            "restore_ms": 521.928,
+            "synced_ms": 640.768,
+            "rss_kib": 30424,
+            "process_cpu_ns": 1698924833,
+            "verified": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "喜马拉雅",
+      "package": "com.ximalaya.ting.android",
+      "version": "9.5.37.3",
+      "format": "v4",
+      "default": {
+        "wire_bytes": 148741509,
+        "wire_sha256": "010f30c86b6a8ab22ed9182e0c9a592eeec76dc7ea0118c2217c8e8584774a7a",
+        "output_bytes": 176672181,
+        "states": [
+          "state start   temperature: 368 Thermal Status: 0",
+          "state end   temperature: 368 Thermal Status: 0"
+        ],
+        "trials": [
+          {
+            "round": 0,
+            "scheduler": "after",
+            "resident_pages": 36314,
+            "total_pages": 36314,
+            "restore_ms": 454.68,
+            "synced_ms": 571.596,
+            "rss_kib": 30220,
+            "process_cpu_ns": 1528046367,
+            "verified": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "哔哩哔哩",
+      "package": "tv.danmaku.bili",
+      "version": "9.22.0",
+      "format": "v5",
+      "default": {
+        "wire_bytes": 202614691,
+        "wire_sha256": "484166c82510b19a1cbef622650ac4f68da448243534c66d0c97e74304cf24e6",
+        "output_bytes": 254982524,
+        "states": [
+          "state start   temperature: 360 Thermal Status: 0",
+          "state end   temperature: 363 Thermal Status: 0"
+        ],
+        "trials": [
+          {
+            "round": 0,
+            "scheduler": "before",
+            "resident_pages": 49467,
+            "total_pages": 49467,
+            "restore_ms": 795.788,
+            "synced_ms": 974.118,
+            "rss_kib": 31336,
+            "process_cpu_ns": 2222834657,
+            "verified": true
+          },
+          {
+            "round": 0,
+            "scheduler": "after",
+            "resident_pages": 49467,
+            "total_pages": 49467,
+            "restore_ms": 640.877,
+            "synced_ms": 824.802,
+            "rss_kib": 31256,
+            "process_cpu_ns": 2208037999,
+            "verified": true
+          },
+          {
+            "round": 1,
+            "scheduler": "after",
+            "resident_pages": 49467,
+            "total_pages": 49467,
+            "restore_ms": 648.65,
+            "synced_ms": 818.437,
+            "rss_kib": 30968,
+            "process_cpu_ns": 2215981374,
+            "verified": true
+          },
+          {
+            "round": 1,
+            "scheduler": "before",
+            "resident_pages": 49467,
+            "total_pages": 49467,
+            "restore_ms": 789.613,
+            "synced_ms": 974.688,
+            "rss_kib": 30264,
+            "process_cpu_ns": 2206438633,
+            "verified": true
+          },
+          {
+            "round": 2,
+            "scheduler": "before",
+            "resident_pages": 49467,
+            "total_pages": 49467,
+            "restore_ms": 805.766,
+            "synced_ms": 986.388,
+            "rss_kib": 31520,
+            "process_cpu_ns": 2205536553,
+            "verified": true
+          },
+          {
+            "round": 2,
+            "scheduler": "after",
+            "resident_pages": 49467,
+            "total_pages": 49467,
+            "restore_ms": 646.904,
+            "synced_ms": 827.946,
+            "rss_kib": 31224,
+            "process_cpu_ns": 2204476693,
+            "verified": true
+          },
+          {
+            "round": 3,
+            "scheduler": "after",
+            "resident_pages": 49467,
+            "total_pages": 49467,
+            "restore_ms": 659.767,
+            "synced_ms": 899.358,
+            "rss_kib": 30188,
+            "process_cpu_ns": 2221596873,
+            "verified": true
+          },
+          {
+            "round": 3,
+            "scheduler": "before",
+            "resident_pages": 49467,
+            "total_pages": 49467,
+            "restore_ms": 786.975,
+            "synced_ms": 959.269,
+            "rss_kib": 31412,
+            "process_cpu_ns": 2219444157,
+            "verified": true
+          },
+          {
+            "round": 4,
+            "scheduler": "before",
+            "resident_pages": 49467,
+            "total_pages": 49467,
+            "restore_ms": 794.009,
+            "synced_ms": 981.759,
+            "rss_kib": 31820,
+            "process_cpu_ns": 2218840077,
+            "verified": true
+          },
+          {
+            "round": 4,
+            "scheduler": "after",
+            "resident_pages": 49467,
+            "total_pages": 49467,
+            "restore_ms": 662.837,
+            "synced_ms": 1161.587,
+            "rss_kib": 31536,
+            "process_cpu_ns": 2202316096,
+            "verified": true
+          }
+        ]
+      },
+      "paired_summary": {
+        "pairs": 4,
+        "faster": 4,
+        "paired_ms_saved_median": 136.068,
+        "paired_pct_saved_median": 17.186,
+        "groups": {
+          "before": {
+            "restore_ms_median": 791.811,
+            "synced_ms_median": 978.224,
+            "peak_rss_kib": 31820,
+            "average_active_cpus_median": 2.794
+          },
+          "after": {
+            "restore_ms_median": 654.208,
+            "synced_ms_median": 863.652,
+            "peak_rss_kib": 31536,
+            "average_active_cpus_median": 3.387
+          }
+        }
+      }
+    },
+    {
+      "name": "亚马逊购物（中国版）",
+      "package": "cn.amazon.mShop.android",
+      "version": "31.25.1.600",
+      "format": "v4",
+      "default": {
+        "wire_bytes": 23868659,
+        "wire_sha256": "b04253025b42e0aeff8914583108fb220ba5790e5eb4309cde00059bfdf95671",
+        "output_bytes": 37648236,
+        "states": [
+          "state start   temperature: 368 Thermal Status: 0",
+          "state end   temperature: 368 Thermal Status: 0"
+        ],
+        "trials": [
+          {
+            "round": 0,
+            "scheduler": "after",
+            "resident_pages": 5828,
+            "total_pages": 5828,
+            "restore_ms": 77.183,
+            "synced_ms": 109.118,
+            "rss_kib": 32052,
+            "process_cpu_ns": 173129227,
+            "verified": true
+          }
+        ]
+      }
+    }
+  ],
+  "mac_correctness": [
+    {
+      "app": "app-01",
+      "kind": "default",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 177790187,
+      "rss_bytes": 39731200,
+      "verified": true
+    },
+    {
+      "app": "app-01",
+      "kind": "previous v4",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 177790187,
+      "rss_bytes": 34095104,
+      "verified": true
+    },
+    {
+      "app": "app-02",
+      "kind": "default",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 104349977,
+      "rss_bytes": 33177600,
+      "verified": true
+    },
+    {
+      "app": "app-04",
+      "kind": "default",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 383658338,
+      "rss_bytes": 43597824,
+      "verified": true
+    },
+    {
+      "app": "app-04",
+      "kind": "previous v4",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 383658338,
+      "rss_bytes": 34881536,
+      "verified": true
+    },
+    {
+      "app": "app-04",
+      "kind": "single",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 383658338,
+      "rss_bytes": 43630592,
+      "verified": true
+    },
+    {
+      "app": "app-06",
+      "kind": "default",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 228840167,
+      "rss_bytes": 33587200,
+      "verified": true
+    },
+    {
+      "app": "app-06",
+      "kind": "previous v4",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 228840167,
+      "rss_bytes": 32505856,
+      "verified": true
+    },
+    {
+      "app": "app-07",
+      "kind": "default",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 153523611,
+      "rss_bytes": 34603008,
+      "verified": true
+    },
+    {
+      "app": "app-09",
+      "kind": "default",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 186753743,
+      "rss_bytes": 34045952,
+      "verified": true
+    },
+    {
+      "app": "app-12",
+      "kind": "default",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 80202757,
+      "rss_bytes": 33865728,
+      "verified": true
+    },
+    {
+      "app": "app-13",
+      "kind": "default",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 168303251,
+      "rss_bytes": 34045952,
+      "verified": true
+    },
+    {
+      "app": "app-15",
+      "kind": "default",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 64632545,
+      "rss_bytes": 31866880,
+      "verified": true
+    },
+    {
+      "app": "app-16",
+      "kind": "default",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 88527110,
+      "rss_bytes": 32817152,
+      "verified": true
+    },
+    {
+      "app": "app-17",
+      "kind": "default",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 189801801,
+      "rss_bytes": 32358400,
+      "verified": true
+    },
+    {
+      "app": "app-17",
+      "kind": "previous v4",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 189801801,
+      "rss_bytes": 32702464,
+      "verified": true
+    },
+    {
+      "app": "app-18",
+      "kind": "default",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 191184882,
+      "rss_bytes": 35274752,
+      "verified": true
+    },
+    {
+      "app": "app-19",
+      "kind": "default",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 213266854,
+      "rss_bytes": 37109760,
+      "verified": true
+    },
+    {
+      "app": "app-19",
+      "kind": "previous v4",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 213266854,
+      "rss_bytes": 34144256,
+      "verified": true
+    },
+    {
+      "app": "app-20",
+      "kind": "default",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 355384609,
+      "rss_bytes": 36208640,
+      "verified": true
+    },
+    {
+      "app": "app-20",
+      "kind": "previous v4",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 355384609,
+      "rss_bytes": 36421632,
+      "verified": true
+    },
+    {
+      "app": "app-20",
+      "kind": "default",
+      "threads": 1,
+      "input": "file",
+      "output_bytes": 355384609,
+      "rss_bytes": 19202048,
+      "verified": true
+    },
+    {
+      "app": "app-20",
+      "kind": "default",
+      "threads": 4,
+      "input": "pipe",
+      "output_bytes": 355384609,
+      "rss_bytes": 34488320,
+      "verified": true
+    },
+    {
+      "app": "app-21",
+      "kind": "default",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 77298702,
+      "rss_bytes": 32129024,
+      "verified": true
+    },
+    {
+      "app": "app-22",
+      "kind": "default",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 286319384,
+      "rss_bytes": 42680320,
+      "verified": true
+    },
+    {
+      "app": "app-22",
+      "kind": "previous v4",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 286319384,
+      "rss_bytes": 35897344,
+      "verified": true
+    },
+    {
+      "app": "app-23",
+      "kind": "default",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 402707432,
+      "rss_bytes": 43253760,
+      "verified": true
+    },
+    {
+      "app": "app-23",
+      "kind": "previous v4",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 402707432,
+      "rss_bytes": 34242560,
+      "verified": true
+    },
+    {
+      "app": "app-24",
+      "kind": "default",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 176446115,
+      "rss_bytes": 32653312,
+      "verified": true
+    },
+    {
+      "app": "app-28",
+      "kind": "default",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 176672181,
+      "rss_bytes": 31408128,
+      "verified": true
+    },
+    {
+      "app": "app-32",
+      "kind": "default",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 254982524,
+      "rss_bytes": 33226752,
+      "verified": true
+    },
+    {
+      "app": "app-32",
+      "kind": "previous v4",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 254982524,
+      "rss_bytes": 33030144,
+      "verified": true
+    },
+    {
+      "app": "app-33",
+      "kind": "default",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 37648236,
+      "rss_bytes": 32538624,
+      "verified": true
+    },
+    {
+      "app": "stress2g",
+      "kind": "true",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 2147483896,
+      "rss_bytes": 36405248,
+      "verified": true
+    },
+    {
+      "app": "stress2g",
+      "kind": "true",
+      "threads": 4,
+      "input": "pipe",
+      "output_bytes": 2147483896,
+      "rss_bytes": 36356096,
+      "verified": true
+    },
+    {
+      "app": "stress2g",
+      "kind": "false",
+      "threads": 4,
+      "input": "file",
+      "output_bytes": 2147483896,
+      "rss_bytes": 137297920,
+      "verified": true
+    },
+    {
+      "app": "stress2g",
+      "kind": "false",
+      "threads": 4,
+      "input": "pipe",
+      "output_bytes": 2147483896,
+      "rss_bytes": 137314304,
+      "verified": true
+    }
+  ],
+  "android_synthetic_file": {
+    "true": {
+      "wire_bytes": 1232485,
+      "wire_sha256": "772b07d1f1810e37827c177c9957c7dff504f9127da6b42c1d374e1832b4fda2",
+      "output_bytes": 2147483896,
+      "states": [
+        "state start   temperature: 368 Thermal Status: 0",
+        "state end   temperature: 368 Thermal Status: 0"
+      ],
+      "trials": [
+        {
+          "round": 0,
+          "scheduler": "after",
+          "resident_pages": 301,
+          "total_pages": 301,
+          "restore_ms": 1475.15,
+          "synced_ms": 2127.187,
+          "rss_kib": 35860,
+          "process_cpu_ns": 1450048754,
+          "verified": true
+        }
+      ]
+    },
+    "false": {
+      "wire_bytes": 196892,
+      "wire_sha256": "0a7f511607d70b7ddda941ef954bce353b24920fa4fd1681c325e456ced578e5",
+      "output_bytes": 2147483896,
+      "states": [
+        "state start   temperature: 368 Thermal Status: 0",
+        "state end   temperature: 368 Thermal Status: 0"
+      ],
+      "trials": [
+        {
+          "round": 0,
+          "scheduler": "after",
+          "resident_pages": 49,
+          "total_pages": 49,
+          "restore_ms": 1327.354,
+          "synced_ms": 2044.202,
+          "rss_kib": 134284,
+          "process_cpu_ns": 1196659388,
+          "verified": true
+        }
+      ]
+    }
+  },
+  "android_synthetic_cli_pipe": [
+    {
+      "chunk_stored": true,
+      "input": "pipe",
+      "bytes": 2147483896,
+      "verified": true
+    },
+    {
+      "chunk_stored": false,
+      "input": "pipe",
+      "bytes": 2147483896,
+      "verified": true
+    }
+  ],
+  "server_fixture_identical_bytes": {
+    "true": 36366,
+    "false": 19934
+  },
+  "total_verified_restores": {
+    "android": 141,
+    "mac": 37
+  }
+}

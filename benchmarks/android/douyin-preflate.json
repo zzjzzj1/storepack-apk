@@ -1,0 +1,848 @@
+{
+  "device": {
+    "model": "REDMI K80 Ultra",
+    "android": "17",
+    "soc": "MT6991",
+    "abi": "arm64-v8a"
+  },
+  "reference": "installed signed base APK",
+  "app": "com.ss.android.ugc.aweme",
+  "version": "41.5.0",
+  "original_bytes": 355384609,
+  "source_sha256": "3064fc1ffe64438dc15c07bf98f1b57205efcef7aff86b27c56e20407a588a08",
+  "zstd_version": "1.5.7",
+  "level": 19,
+  "wire_bytes": {
+    "zstd": 333686260,
+    "storepack": 307274949,
+    "preflate": 333319596
+  },
+  "preflate": {
+    "upstream": "https://github.com/microsoft/preflate-rs",
+    "commit": "4c1c8332eac4dd2b19fbd083907cab080cb017de",
+    "version": "0.8.0",
+    "format": "upstream container v3, persistent Zstd level 19",
+    "rustc": "1.99.1",
+    "features": "default including WebP and Lepton JPEG",
+    "server_config": "default except compression_effort_limit=None and total_plain_text_limit=u64::MAX; validate_compression=true",
+    "decoder": "RecreateContainerProcessor::new(default.chunk_plain_text_limit), native ARM64, 128 KiB buffered sequential I/O",
+    "binary_sha256": "325db8fe81c17bbf1dee7d5cd32e8bd6a7ac94a15482938223d387d416a0fbe3",
+    "wire_sha256": "7d90f30d24dbcd52fb589e0efd2bde4121f963f225740238fd4a22e9239a3c04",
+    "default_probe": "PreflateErrorInternal { exit_code: CompressionEffortLimit, message: \"Compression effort limit exceeded\\n at container/src/container_common.rs:333:22\" }",
+    "server_whole_input": {
+      "wire_bytes": 333319596,
+      "host_pack_seconds": 37.303,
+      "transformed_plaintext_bytes": 7893609,
+      "correction_bytes": 18230
+    },
+    "server_streaming_input": {
+      "wire_bytes": 333317304,
+      "host_pack_seconds": 37.512,
+      "transformed_plaintext_bytes": 7893609,
+      "correction_bytes": 18230,
+      "wire_sha256": "235d584b883c47d4a79421868bfc56c8190519728c0edc6cf079e09a38e2e750",
+      "verification": "Mac byte-for-byte cmp; phone timing uses whole-input variant"
+    },
+    "wire_layout": {
+      "0x5": {
+        "blocks": 1,
+        "payload_bytes": 1819
+      },
+      "0x40": {
+        "blocks": 42,
+        "payload_bytes": 330165319
+      },
+      "0x41": {
+        "blocks": 35,
+        "payload_bytes": 3152232
+      }
+    },
+    "exact_zip_entry_probe": {
+      "scope": "Every ZIP method-8 entry with plaintext >1024 bytes. Passed its exact DEFLATE byte slice to PreflateStreamProcessor with the same limits and verification as the main server run.",
+      "by_status": {
+        "NoCompressionCandidates": {
+          "entries": 261,
+          "compressed_bytes": 288817684,
+          "plaintext_bytes": 733714549
+        },
+        "OK": {
+          "entries": 14040,
+          "compressed_bytes": 25473713,
+          "plaintext_bytes": 67645742
+        }
+      },
+      "dex_status": {
+        "NoCompressionCandidates": 53
+      },
+      "samples": [
+        {
+          "entry": "lib/arm64-v8a/libeffect.so",
+          "status": "NoCompressionCandidates",
+          "reason": "NoCompressionCandidates: no candidate found with reasonable chain length"
+        },
+        {
+          "entry": "lib/arm64-v8a/librtclive.so",
+          "status": "NoCompressionCandidates",
+          "reason": "NoCompressionCandidates: no candidate found with reasonable chain length"
+        },
+        {
+          "entry": "lib/arm64-v8a/libttvesdk.so",
+          "status": "NoCompressionCandidates",
+          "reason": "NoCompressionCandidates: no candidate found with reasonable chain length"
+        },
+        {
+          "entry": "lib/arm64-v8a/libaudioeffect.so",
+          "status": "NoCompressionCandidates",
+          "reason": "NoCompressionCandidates: no candidate found with reasonable chain length"
+        },
+        {
+          "entry": "classes16.dex",
+          "status": "NoCompressionCandidates",
+          "reason": "NoCompressionCandidates: no candidate found with reasonable chain length"
+        }
+      ]
+    }
+  },
+  "storepack": {
+    "version": "0.5.0",
+    "api": "apk_replay_restore_stream",
+    "threads": 4,
+    "shared_memory_mib": 40,
+    "wire_sha256": "4d62b8e71911111bb9d5d64692f4b60c74b9bca2713713019ea9bd6344c7f75d"
+  },
+  "zstd": {
+    "api": "ZSTD_decompressStream",
+    "threads": 1,
+    "wire_sha256": "886239c3ae4eb579648bfa5a095d6f0bcb274458eb1b033847ed3e408fce5479"
+  },
+  "timing": "On-device open input and output through final write, sync/close also recorded separately. Cache and cmp outside timer. mincore verifies the state of each input. Median of six formal rounds per cache and codec.",
+  "rss": "kernel process high-water RSS in KiB, VmHWM for preflate and getrusage for the other two",
+  "thermal": [
+    {
+      "round": 0,
+      "attempt": 1,
+      "before": {
+        "thermal_status": 0,
+        "battery_c": 35.6
+      },
+      "after": {
+        "thermal_status": 0,
+        "battery_c": 35.5
+      }
+    },
+    {
+      "round": 1,
+      "attempt": 1,
+      "before": {
+        "thermal_status": 0,
+        "battery_c": 35.5
+      },
+      "after": {
+        "thermal_status": 0,
+        "battery_c": 35.5
+      }
+    },
+    {
+      "round": 2,
+      "attempt": 1,
+      "before": {
+        "thermal_status": 0,
+        "battery_c": 35.5
+      },
+      "after": {
+        "thermal_status": 0,
+        "battery_c": 35.5
+      }
+    },
+    {
+      "round": 3,
+      "attempt": 1,
+      "before": {
+        "thermal_status": 0,
+        "battery_c": 35.5
+      },
+      "after": {
+        "thermal_status": 0,
+        "battery_c": 35.5
+      }
+    },
+    {
+      "round": 4,
+      "attempt": 1,
+      "before": {
+        "thermal_status": 0,
+        "battery_c": 35.5
+      },
+      "after": {
+        "thermal_status": 0,
+        "battery_c": 35.5
+      }
+    },
+    {
+      "round": 5,
+      "attempt": 1,
+      "before": {
+        "thermal_status": 0,
+        "battery_c": 35.5
+      },
+      "after": {
+        "thermal_status": 0,
+        "battery_c": 35.5
+      }
+    },
+    {
+      "round": 6,
+      "attempt": 1,
+      "before": {
+        "thermal_status": 0,
+        "battery_c": 34.9
+      },
+      "after": {
+        "thermal_status": 0,
+        "battery_c": 34.9
+      }
+    }
+  ],
+  "trials": [
+    {
+      "restore_ms": 300.845,
+      "synced_ms": 509.654,
+      "rss_kib": 10988,
+      "output_bytes": 355384609,
+      "round": 0,
+      "position": 1,
+      "cache": "warm",
+      "codec": "zstd",
+      "input_bytes": 333686260,
+      "resident_pages": 81467,
+      "total_pages": 81467,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 793.5,
+      "synced_ms": 991.614,
+      "rss_kib": 38092,
+      "output_bytes": 355384609,
+      "round": 0,
+      "position": 2,
+      "cache": "warm",
+      "codec": "storepack",
+      "input_bytes": 307274949,
+      "resident_pages": 75019,
+      "total_pages": 75019,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 1458.303,
+      "synced_ms": 1648.885,
+      "rss_kib": 276648,
+      "output_bytes": 355384609,
+      "round": 0,
+      "position": 3,
+      "cache": "warm",
+      "codec": "preflate",
+      "input_bytes": 333319596,
+      "resident_pages": 81377,
+      "total_pages": 81377,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 802.702,
+      "synced_ms": 990.71,
+      "rss_kib": 39188,
+      "output_bytes": 355384609,
+      "round": 0,
+      "position": 1,
+      "cache": "cold",
+      "codec": "storepack",
+      "input_bytes": 307274949,
+      "resident_pages": 0,
+      "total_pages": 75019,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 420.662,
+      "synced_ms": 609.264,
+      "rss_kib": 10968,
+      "output_bytes": 355384609,
+      "round": 0,
+      "position": 2,
+      "cache": "cold",
+      "codec": "zstd",
+      "input_bytes": 333686260,
+      "resident_pages": 0,
+      "total_pages": 81467,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 1619.483,
+      "synced_ms": 1812.554,
+      "rss_kib": 276980,
+      "output_bytes": 355384609,
+      "round": 0,
+      "position": 3,
+      "cache": "cold",
+      "codec": "preflate",
+      "input_bytes": 333319596,
+      "resident_pages": 0,
+      "total_pages": 81377,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 1617.492,
+      "synced_ms": 1803.897,
+      "rss_kib": 276520,
+      "output_bytes": 355384609,
+      "round": 1,
+      "position": 1,
+      "cache": "cold",
+      "codec": "preflate",
+      "input_bytes": 333319596,
+      "resident_pages": 0,
+      "total_pages": 81377,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 434.826,
+      "synced_ms": 622.306,
+      "rss_kib": 10932,
+      "output_bytes": 355384609,
+      "round": 1,
+      "position": 2,
+      "cache": "cold",
+      "codec": "zstd",
+      "input_bytes": 333686260,
+      "resident_pages": 0,
+      "total_pages": 81467,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 847.009,
+      "synced_ms": 1044.882,
+      "rss_kib": 39296,
+      "output_bytes": 355384609,
+      "round": 1,
+      "position": 3,
+      "cache": "cold",
+      "codec": "storepack",
+      "input_bytes": 307274949,
+      "resident_pages": 0,
+      "total_pages": 75019,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 1383.653,
+      "synced_ms": 1570.711,
+      "rss_kib": 277380,
+      "output_bytes": 355384609,
+      "round": 1,
+      "position": 1,
+      "cache": "warm",
+      "codec": "preflate",
+      "input_bytes": 333319596,
+      "resident_pages": 81377,
+      "total_pages": 81377,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 302.805,
+      "synced_ms": 486.731,
+      "rss_kib": 11380,
+      "output_bytes": 355384609,
+      "round": 1,
+      "position": 2,
+      "cache": "warm",
+      "codec": "zstd",
+      "input_bytes": 333686260,
+      "resident_pages": 81467,
+      "total_pages": 81467,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 770.698,
+      "synced_ms": 964.419,
+      "rss_kib": 38380,
+      "output_bytes": 355384609,
+      "round": 1,
+      "position": 3,
+      "cache": "warm",
+      "codec": "storepack",
+      "input_bytes": 307274949,
+      "resident_pages": 75019,
+      "total_pages": 75019,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 303.127,
+      "synced_ms": 487.015,
+      "rss_kib": 10976,
+      "output_bytes": 355384609,
+      "round": 2,
+      "position": 1,
+      "cache": "warm",
+      "codec": "zstd",
+      "input_bytes": 333686260,
+      "resident_pages": 81467,
+      "total_pages": 81467,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 781.217,
+      "synced_ms": 970.386,
+      "rss_kib": 38464,
+      "output_bytes": 355384609,
+      "round": 2,
+      "position": 2,
+      "cache": "warm",
+      "codec": "storepack",
+      "input_bytes": 307274949,
+      "resident_pages": 75019,
+      "total_pages": 75019,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 1492.954,
+      "synced_ms": 1684.934,
+      "rss_kib": 277096,
+      "output_bytes": 355384609,
+      "round": 2,
+      "position": 3,
+      "cache": "warm",
+      "codec": "preflate",
+      "input_bytes": 333319596,
+      "resident_pages": 81377,
+      "total_pages": 81377,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 419.15,
+      "synced_ms": 605.047,
+      "rss_kib": 10780,
+      "output_bytes": 355384609,
+      "round": 2,
+      "position": 1,
+      "cache": "cold",
+      "codec": "zstd",
+      "input_bytes": 333686260,
+      "resident_pages": 0,
+      "total_pages": 81467,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 819.579,
+      "synced_ms": 1009.282,
+      "rss_kib": 38352,
+      "output_bytes": 355384609,
+      "round": 2,
+      "position": 2,
+      "cache": "cold",
+      "codec": "storepack",
+      "input_bytes": 307274949,
+      "resident_pages": 0,
+      "total_pages": 75019,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 1618.859,
+      "synced_ms": 1803.792,
+      "rss_kib": 277064,
+      "output_bytes": 355384609,
+      "round": 2,
+      "position": 3,
+      "cache": "cold",
+      "codec": "preflate",
+      "input_bytes": 333319596,
+      "resident_pages": 0,
+      "total_pages": 81377,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 1802.412,
+      "synced_ms": 2022.43,
+      "rss_kib": 276656,
+      "output_bytes": 355384609,
+      "round": 3,
+      "position": 1,
+      "cache": "cold",
+      "codec": "preflate",
+      "input_bytes": 333319596,
+      "resident_pages": 0,
+      "total_pages": 81377,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 907.708,
+      "synced_ms": 1135.296,
+      "rss_kib": 37704,
+      "output_bytes": 355384609,
+      "round": 3,
+      "position": 2,
+      "cache": "cold",
+      "codec": "storepack",
+      "input_bytes": 307274949,
+      "resident_pages": 0,
+      "total_pages": 75019,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 470.531,
+      "synced_ms": 691.558,
+      "rss_kib": 10892,
+      "output_bytes": 355384609,
+      "round": 3,
+      "position": 3,
+      "cache": "cold",
+      "codec": "zstd",
+      "input_bytes": 333686260,
+      "resident_pages": 0,
+      "total_pages": 81467,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 947.878,
+      "synced_ms": 1171.726,
+      "rss_kib": 39096,
+      "output_bytes": 355384609,
+      "round": 3,
+      "position": 1,
+      "cache": "warm",
+      "codec": "storepack",
+      "input_bytes": 307274949,
+      "resident_pages": 75019,
+      "total_pages": 75019,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 1604.649,
+      "synced_ms": 1826.421,
+      "rss_kib": 276572,
+      "output_bytes": 355384609,
+      "round": 3,
+      "position": 2,
+      "cache": "warm",
+      "codec": "preflate",
+      "input_bytes": 333319596,
+      "resident_pages": 81377,
+      "total_pages": 81377,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 336.89,
+      "synced_ms": 554.409,
+      "rss_kib": 11080,
+      "output_bytes": 355384609,
+      "round": 3,
+      "position": 3,
+      "cache": "warm",
+      "codec": "zstd",
+      "input_bytes": 333686260,
+      "resident_pages": 81467,
+      "total_pages": 81467,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 1652.321,
+      "synced_ms": 1871.723,
+      "rss_kib": 277204,
+      "output_bytes": 355384609,
+      "round": 4,
+      "position": 1,
+      "cache": "warm",
+      "codec": "preflate",
+      "input_bytes": 333319596,
+      "resident_pages": 81377,
+      "total_pages": 81377,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 972.524,
+      "synced_ms": 1195.927,
+      "rss_kib": 39680,
+      "output_bytes": 355384609,
+      "round": 4,
+      "position": 2,
+      "cache": "warm",
+      "codec": "storepack",
+      "input_bytes": 307274949,
+      "resident_pages": 75019,
+      "total_pages": 75019,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 333.96,
+      "synced_ms": 560.562,
+      "rss_kib": 11092,
+      "output_bytes": 355384609,
+      "round": 4,
+      "position": 3,
+      "cache": "warm",
+      "codec": "zstd",
+      "input_bytes": 333686260,
+      "resident_pages": 81467,
+      "total_pages": 81467,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 1041.519,
+      "synced_ms": 1272.003,
+      "rss_kib": 40084,
+      "output_bytes": 355384609,
+      "round": 4,
+      "position": 1,
+      "cache": "cold",
+      "codec": "storepack",
+      "input_bytes": 307274949,
+      "resident_pages": 0,
+      "total_pages": 75019,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 467.428,
+      "synced_ms": 684.575,
+      "rss_kib": 10936,
+      "output_bytes": 355384609,
+      "round": 4,
+      "position": 2,
+      "cache": "cold",
+      "codec": "zstd",
+      "input_bytes": 333686260,
+      "resident_pages": 0,
+      "total_pages": 81467,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 1821.926,
+      "synced_ms": 2045.253,
+      "rss_kib": 276764,
+      "output_bytes": 355384609,
+      "round": 4,
+      "position": 3,
+      "cache": "cold",
+      "codec": "preflate",
+      "input_bytes": 333319596,
+      "resident_pages": 0,
+      "total_pages": 81377,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 1047.932,
+      "synced_ms": 1269.179,
+      "rss_kib": 38028,
+      "output_bytes": 355384609,
+      "round": 5,
+      "position": 1,
+      "cache": "cold",
+      "codec": "storepack",
+      "input_bytes": 307274949,
+      "resident_pages": 0,
+      "total_pages": 75019,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 1836.161,
+      "synced_ms": 2060.855,
+      "rss_kib": 276636,
+      "output_bytes": 355384609,
+      "round": 5,
+      "position": 2,
+      "cache": "cold",
+      "codec": "preflate",
+      "input_bytes": 333319596,
+      "resident_pages": 0,
+      "total_pages": 81377,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 450.303,
+      "synced_ms": 678.848,
+      "rss_kib": 10956,
+      "output_bytes": 355384609,
+      "round": 5,
+      "position": 3,
+      "cache": "cold",
+      "codec": "zstd",
+      "input_bytes": 333686260,
+      "resident_pages": 0,
+      "total_pages": 81467,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 976.697,
+      "synced_ms": 1201.848,
+      "rss_kib": 38876,
+      "output_bytes": 355384609,
+      "round": 5,
+      "position": 1,
+      "cache": "warm",
+      "codec": "storepack",
+      "input_bytes": 307274949,
+      "resident_pages": 75019,
+      "total_pages": 75019,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 340.406,
+      "synced_ms": 565.65,
+      "rss_kib": 10880,
+      "output_bytes": 355384609,
+      "round": 5,
+      "position": 2,
+      "cache": "warm",
+      "codec": "zstd",
+      "input_bytes": 333686260,
+      "resident_pages": 81467,
+      "total_pages": 81467,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 1646.536,
+      "synced_ms": 1867.395,
+      "rss_kib": 276860,
+      "output_bytes": 355384609,
+      "round": 5,
+      "position": 3,
+      "cache": "warm",
+      "codec": "preflate",
+      "input_bytes": 333319596,
+      "resident_pages": 81377,
+      "total_pages": 81377,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 311.742,
+      "synced_ms": 497.308,
+      "rss_kib": 11176,
+      "output_bytes": 355384609,
+      "round": 6,
+      "position": 1,
+      "cache": "warm",
+      "codec": "zstd",
+      "input_bytes": 333686260,
+      "resident_pages": 81467,
+      "total_pages": 81467,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 1578.509,
+      "synced_ms": 1765.908,
+      "rss_kib": 277008,
+      "output_bytes": 355384609,
+      "round": 6,
+      "position": 2,
+      "cache": "warm",
+      "codec": "preflate",
+      "input_bytes": 333319596,
+      "resident_pages": 81377,
+      "total_pages": 81377,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 835.741,
+      "synced_ms": 1029.268,
+      "rss_kib": 38064,
+      "output_bytes": 355384609,
+      "round": 6,
+      "position": 3,
+      "cache": "warm",
+      "codec": "storepack",
+      "input_bytes": 307274949,
+      "resident_pages": 75019,
+      "total_pages": 75019,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 506.392,
+      "synced_ms": 694.441,
+      "rss_kib": 10880,
+      "output_bytes": 355384609,
+      "round": 6,
+      "position": 1,
+      "cache": "cold",
+      "codec": "zstd",
+      "input_bytes": 333686260,
+      "resident_pages": 0,
+      "total_pages": 81467,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 1618.637,
+      "synced_ms": 1809.623,
+      "rss_kib": 276956,
+      "output_bytes": 355384609,
+      "round": 6,
+      "position": 2,
+      "cache": "cold",
+      "codec": "preflate",
+      "input_bytes": 333319596,
+      "resident_pages": 0,
+      "total_pages": 81377,
+      "byte_compared": true
+    },
+    {
+      "restore_ms": 800.236,
+      "synced_ms": 1000.764,
+      "rss_kib": 38456,
+      "output_bytes": 355384609,
+      "round": 6,
+      "position": 3,
+      "cache": "cold",
+      "codec": "storepack",
+      "input_bytes": 307274949,
+      "resident_pages": 0,
+      "total_pages": 75019,
+      "byte_compared": true
+    }
+  ],
+  "date": "2026-12-11",
+  "completed_rounds_per_cache": 6,
+  "verified_outputs": 42,
+  "formal_outputs": 36,
+  "summary": {
+    "cold": {
+      "zstd": {
+        "restore_ms_median": 458.8655,
+        "restore_ms_min": 419.15,
+        "restore_ms_max": 506.392,
+        "synced_ms_median": 681.7115,
+        "rss_kib_max": 10956
+      },
+      "storepack": {
+        "restore_ms_median": 877.3585,
+        "restore_ms_min": 800.236,
+        "restore_ms_max": 1047.932,
+        "synced_ms_median": 1090.089,
+        "rss_kib_max": 40084
+      },
+      "preflate": {
+        "restore_ms_median": 1710.6354999999999,
+        "restore_ms_min": 1617.492,
+        "restore_ms_max": 1836.161,
+        "synced_ms_median": 1916.0265,
+        "rss_kib_max": 277064
+      }
+    },
+    "warm": {
+      "zstd": {
+        "restore_ms_median": 322.851,
+        "restore_ms_min": 302.805,
+        "restore_ms_max": 340.406,
+        "synced_ms_median": 525.8585,
+        "rss_kib_max": 11380
+      },
+      "storepack": {
+        "restore_ms_median": 891.8095000000001,
+        "restore_ms_min": 770.698,
+        "restore_ms_max": 976.697,
+        "synced_ms_median": 1100.497,
+        "rss_kib_max": 39680
+      },
+      "preflate": {
+        "restore_ms_median": 1591.579,
+        "restore_ms_min": 1383.653,
+        "restore_ms_max": 1652.321,
+        "synced_ms_median": 1796.1644999999999,
+        "rss_kib_max": 277380
+      }
+    }
+  }
+}

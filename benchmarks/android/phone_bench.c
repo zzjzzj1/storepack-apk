@@ -134,9 +134,16 @@ static int cache_state(const char *action, const char *path) {
 
 int main(int argc, char **argv) {
     if (argc == 4 && !strcmp(argv[1], "cache")) return cache_state(argv[2], argv[3]);
-    if (argc != 6) return 2;
+    if (argc != 6 && argc != 7) return 2;
     const char *mode = argv[1];
     unsigned threads = (unsigned)strtoul(argv[4], NULL, 10);
+    size_t budget = 0;
+    if (argc == 7) {
+        char *end;
+        unsigned long mib = strtoul(argv[6], &end, 10);
+        if (end == argv[6] || *end || argv[6][0] == '-' || mib > (SIZE_MAX >> 20)) return 2;
+        budget = (size_t)mib << 20;
+    }
     struct run s = {.limit = strtoull(argv[5], NULL, 10)};
     uint64_t begin = apk_bench_boundary(0);
     s.src = open(argv[2], O_RDONLY);
@@ -144,10 +151,19 @@ int main(int argc, char **argv) {
     struct stat st;
     if (s.src < 0 || s.dst < 0 || fstat(s.src, &st)) { perror("open/stat"); return 1; }
     int rc;
-    if (!strcmp(mode, "v4")) {
+    if (!strcmp(mode, "v4") || !strcmp(mode, "stream")) {
         uint64_t written = 0;
-        rc = apk_replay_restore_stream(input, &s, output, &s, s.limit, threads, 32U << 20, &written);
+        rc = apk_replay_restore_stream(input, &s, output, &s, s.limit, threads, budget, &written);
         if (written != s.out) rc = 1;
+#ifndef APK_BENCH_STREAM_ONLY
+    } else if (!strcmp(mode, "file")) {
+        uint64_t written = 0;
+        rc = apk_replay_restore_fds(s.src, s.dst, s.limit, threads, budget, &written);
+        struct stat out;
+        if (fstat(s.dst, &out) || (uint64_t)out.st_size != written) rc = 1;
+        s.in = st.st_size;
+        s.out = written;
+#endif
     } else if (!strcmp(mode, "zstd") && threads == 1) {
         rc = direct_zstd(&s);
     } else return 2;
@@ -161,11 +177,13 @@ int main(int argc, char **argv) {
     struct rusage usage;
     struct utsname uts;
     if (getrusage(RUSAGE_SELF, &usage) || uname(&uts)) return 1;
+    char first_write[40] = "null";
+    if (s.first_ns) snprintf(first_write, sizeof first_write, "%.3f", (s.first_ns-begin)/1e6);
     printf("{\"kind\":\"run\",\"arch\":\"%s\",\"pid\":%d,\"mode\":\"%s\",\"threads\":%u,"
            "\"zstd_version\":\"%s\",\"input_bytes\":%" PRIu64 ",\"output_bytes\":%" PRIu64 ","
-           "\"first_write_ms\":%.3f,\"restore_ms\":%.3f,\"synced_ms\":%.3f,\"rss_kib\":%ld",
+           "\"first_write_ms\":%s,\"restore_ms\":%.3f,\"synced_ms\":%.3f,\"rss_kib\":%ld",
            uts.machine, getpid(), mode, threads, ZSTD_versionString(), s.in, s.out,
-           (s.first_ns-begin)/1e6, (written_ns-begin)/1e6, (closed-begin)/1e6, usage.ru_maxrss);
+           first_write, (written_ns-begin)/1e6, (closed-begin)/1e6, usage.ru_maxrss);
 #ifdef APK_BENCH_PROFILE
     printf(",\"boot_start_ns\":%" PRIu64 ",\"boot_end_ns\":%" PRIu64
            ",\"process_cpu_ns\":%" PRIu64 ",\"max_boundary_read_ns\":%" PRIu64,

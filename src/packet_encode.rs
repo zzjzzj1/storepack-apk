@@ -17,6 +17,7 @@ struct Group {
     end: usize,
     estimate: usize,
     pieces: Vec<Piece>,
+    stored: bool,
 }
 struct Builder {
     groups: Vec<Group>,
@@ -29,6 +30,7 @@ impl Group {
             end: start,
             estimate: 0,
             pieces: Vec::new(),
+            stored: false,
         }
     }
 }
@@ -55,6 +57,16 @@ impl Builder {
             let k = n.min(MAX_OUTPUT);
             self.add(k, k + 8, Piece::Copy(k));
             n -= k;
+        }
+    }
+    fn stored(&mut self, len: usize, chunk: bool) {
+        self.flush();
+        let end = self.current.start + len;
+        let step = if chunk { packet::STORED_CHUNK } else { len };
+        while self.current.start < end {
+            self.current.end = self.current.start + step.min(end - self.current.start);
+            self.current.stored = true;
+            self.flush();
         }
     }
     fn fragment(&mut self, entry: usize, f: Fragment) {
@@ -164,8 +176,12 @@ fn encode_group(g: Group, apk: &[u8], level: i32, preferred: &[u8]) -> Result<En
     let raw = &apk[g.start..g.end];
     let mut z = zstd::bulk::Compressor::new(level)?;
     z.include_checksum(true)?;
-    let mut best = Candidate::encode(&mut z, 0, raw.len(), raw)?;
+    let mode = if g.stored { packet::STORED } else { 0 };
+    let mut best = Candidate::encode(&mut z, mode, raw.len(), raw)?;
     let mut entries = Vec::new();
+    if g.stored {
+        return Ok(Encoded { best, entries });
+    }
     if !g.pieces.iter().any(|p| matches!(p, Piece::Deflate(..))) {
         raw_candidates(&mut z, raw, &mut best)?;
         return Ok(Encoded { best, entries });
@@ -283,7 +299,9 @@ fn select_packets(
                 }
                 let a = &groups[i - 1];
                 let b = &groups[i];
-                if b.end - a.start > MAX_OUTPUT
+                if a.stored
+                    || b.stored
+                    || b.end - a.start > MAX_OUTPUT
                     || a.estimate + b.estimate + format::TABLE_BYTES > MAX_PLAN
                 {
                     return Ok(None);
@@ -304,7 +322,8 @@ fn select_packets(
     let mut cost = vec![0u64; groups.len() + 1];
     let mut paired = vec![false; groups.len() + 1];
     for (i, single) in singles.iter().enumerate() {
-        cost[i + 1] = cost[i] + single.best.frame.len() as u64 + 13;
+        cost[i + 1] =
+            cost[i] + single.best.frame.len() as u64 + single.best.info.header_len() as u64;
         if let Some(p) = &pairs[i] {
             let pair_cost = cost[i - 1] + p.best.frame.len() as u64 + 13;
             if pair_cost < cost[i + 1] {
@@ -329,12 +348,24 @@ fn select_packets(
     Ok(selected)
 }
 
-pub(crate) fn pack(apk: &[u8], level: i32, pool: &ThreadPool) -> Result<(Vec<u8>, PackStats)> {
-    let entries = zip::deflate_entries(apk)?;
+pub(crate) fn pack(
+    apk: &[u8],
+    level: i32,
+    chunk_stored: bool,
+    pool: &ThreadPool,
+) -> Result<(Vec<u8>, PackStats)> {
+    let entries = zip::entries(apk, MAX_OUTPUT)?;
+    let stored = entries.iter().filter(|e| e.stored).count();
     let fragments = pool.install(|| {
         entries
             .par_iter()
-            .map(|e| deflate::fragments(&apk[e.range.clone()], e.expanded, TARGET).ok())
+            .map(|e| {
+                if e.stored {
+                    None
+                } else {
+                    deflate::fragments(&apk[e.range.clone()], e.expanded, TARGET).ok()
+                }
+            })
             .collect::<Vec<_>>()
     });
     let mut builder = Builder {
@@ -345,7 +376,9 @@ pub(crate) fn pack(apk: &[u8], level: i32, pool: &ThreadPool) -> Result<(Vec<u8>
     for (id, (entry, parts)) in entries.iter().zip(fragments).enumerate() {
         let Range { start, end } = entry.range;
         builder.raw(start - pos);
-        if let Some(parts) = parts {
+        if entry.stored {
+            builder.stored(end - start, chunk_stored);
+        } else if let Some(parts) = parts {
             for part in parts {
                 builder.fragment(id, part);
             }
@@ -360,14 +393,21 @@ pub(crate) fn pack(apk: &[u8], level: i32, pool: &ThreadPool) -> Result<(Vec<u8>
     let mut used = vec![false; entries.len()];
     let cap = packets
         .iter()
-        .try_fold(16usize, |n, p| n.checked_add(13 + p.best.frame.len()))
+        .try_fold(16usize, |n, p| {
+            n.checked_add(p.best.info.header_len())?
+                .checked_add(p.best.frame.len())
+        })
         .ok_or_else(|| invalid("packet archive size overflow"))?;
     let mut wire = Vec::with_capacity(cap);
-    wire.extend_from_slice(packet::MAGIC);
+    wire.extend_from_slice(if stored == 0 {
+        packet::MAGIC
+    } else {
+        packet::MAGIC_V5
+    });
     wire.extend_from_slice(&(apk.len() as u64).to_le_bytes());
     let mut stats = PackStats {
         groups: packets.len(),
-        deflate_entries: entries.len(),
+        deflate_entries: entries.len() - stored,
         transformed_entries: 0,
         plan_bytes: 0,
     };

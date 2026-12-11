@@ -31,10 +31,28 @@ def run(binary):
         with wire.open('rb') as stream:
             if stream.read(8) != b'APKRPL04':
                 raise RuntimeError('unexpected archive format')
-        subprocess.run([binary, 'restore', wire, out, '--threads', '4', '--buffer-mib', '32'],
-                       check=True)
+        restored = subprocess.run([binary, 'restore', wire, out], text=True,
+                                  capture_output=True, check=True)
+        if 'threads=4 ' not in restored.stdout:
+            raise RuntimeError('expected four default restore workers')
         if not filecmp.cmp(apk, out, shallow=False):
             raise RuntimeError('restored APK differs from input')
+        with zipfile.ZipFile(apk, 'a') as archive:
+            with archive.open('assets/large.bin', 'w') as entry:
+                block = bytes(range(256)) * 4096
+                for _ in range(33):
+                    entry.write(block)
+        for chunk in ('true', 'false'):
+            wire = Path(temp) / f'large-{chunk}.apkr'
+            out = Path(temp) / f'restored-{chunk}.apk'
+            subprocess.run([binary, 'pack', apk, wire, '--level', '3', '--chunk-stored', chunk],
+                           check=True)
+            with wire.open('rb') as stream:
+                if stream.read(8) != b'APKRPL05':
+                    raise RuntimeError('expected a v5 archive for the large STORED entry')
+            subprocess.run([binary, 'restore', wire, out, '--threads', '2'], check=True)
+            if not filecmp.cmp(apk, out, shallow=False):
+                raise RuntimeError(f'STORED round trip failed for --chunk-stored {chunk}')
         print('Byte-for-byte round trip passed.')
 
 

@@ -6,6 +6,7 @@ use std::ops::Range;
 pub(crate) struct Entry {
     pub range: Range<usize>,
     pub expanded: u64,
+    pub stored: bool,
 }
 
 fn le16(b: &[u8], i: usize) -> u16 {
@@ -44,7 +45,7 @@ fn extended(v: u32, field: &mut Cursor<'_>) -> Result<u64> {
     }
 }
 
-pub(crate) fn deflate_entries(apk: &[u8]) -> Result<Vec<Entry>> {
+pub(crate) fn entries(apk: &[u8], stored_threshold: usize) -> Result<Vec<Entry>> {
     let signature = b"PK\x05\x06";
     let search = apk.len().saturating_sub(65535 + 22);
     let end = (search..apk.len().saturating_sub(21))
@@ -94,10 +95,16 @@ pub(crate) fn deflate_entries(apk: &[u8]) -> Result<Vec<Entry>> {
         let name = dir.take(le16(h, 28) as usize)?;
         let extra = dir.take(le16(h, 30) as usize)?;
         dir.take(le16(h, 32) as usize)?;
-        if le16(h, 10) != 8 || le16(h, 8) & 0x41 != 0 {
+        let method = le16(h, 10);
+        let stored = method == 0;
+        let encrypted = le16(h, 8) & 0x41;
+        if !stored && (method != 8 || encrypted != 0) {
             continue;
         }
         let (u, c, o) = (le32(h, 24), le32(h, 20), le32(h, 42));
+        if stored && c != u32::MAX && u64::from(c) <= stored_threshold as u64 {
+            continue;
+        }
         let mut x = if [u, c, o].contains(&u32::MAX) || le16(h, 34) == u16::MAX {
             zip64_extra(extra)?
         } else {
@@ -105,6 +112,9 @@ pub(crate) fn deflate_entries(apk: &[u8]) -> Result<Vec<Entry>> {
         };
         let expanded = extended(u, &mut x)?;
         let clen = address(extended(c, &mut x)?)?;
+        if stored && clen <= stored_threshold {
+            continue;
+        }
         let local = address(extended(o, &mut x)?)?;
         let disk = match le16(h, 34) {
             u16::MAX => x.u32()?,
@@ -115,7 +125,7 @@ pub(crate) fn deflate_entries(apk: &[u8]) -> Result<Vec<Entry>> {
         }
         let data = &apk[..cd];
         let lh = window(data, local, 30)?;
-        if &lh[..4] != b"PK\x03\x04" || le16(lh, 8) != 8 || le16(lh, 6) & 0x41 != 0 {
+        if &lh[..4] != b"PK\x03\x04" || le16(lh, 8) != method || le16(lh, 6) & 0x41 != encrypted {
             return Err(invalid("inconsistent local ZIP header"));
         }
         let n = le16(lh, 26) as usize;
@@ -131,16 +141,17 @@ pub(crate) fn deflate_entries(apk: &[u8]) -> Result<Vec<Entry>> {
             entries.push(Entry {
                 range: payload..payload + clen,
                 expanded,
+                stored,
             });
         }
     }
     entries.sort_unstable_by_key(|e| e.range.start);
-    entries.dedup_by(|a, b| a.range == b.range && a.expanded == b.expanded);
+    entries.dedup_by(|a, b| a.range == b.range && a.expanded == b.expanded && a.stored == b.stored);
     if entries
         .windows(2)
         .any(|p| p[0].range.end > p[1].range.start)
     {
-        return Err(invalid("overlapping DEFLATE entries"));
+        return Err(invalid("overlapping ZIP entries"));
     }
     Ok(entries)
 }

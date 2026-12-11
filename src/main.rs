@@ -1,4 +1,4 @@
-use apk_replay::Codec;
+use apk_replay::{Codec, PackOptions};
 use std::{
     env,
     error::Error,
@@ -12,13 +12,15 @@ const USAGE: &str = "\
 StorePack APK — lossless APK distribution for Android app stores
 
 Usage:
-  storepack-apk pack INPUT.apk OUTPUT.apkr [--threads N] [--level N]
+  storepack-apk pack INPUT.apk OUTPUT.apkr [--threads N] [--level N] [--chunk-stored true|false]
   storepack-apk restore INPUT.apkr OUTPUT.apk [--threads N] [--max-bytes N] [--buffer-mib N]
 
-  --threads N     Worker count; 0 selects the automatic pool size (default: 0)
+  --threads N     Worker count (zero or omitted: pack auto, restore 4)
   --level N       Server-side Zstd compression level (default: 19)
+  --chunk-stored  Split STORED entries larger than 8 MiB into 32 MiB frames
+                  (true, default), or encode one frame per large entry (false)
   --max-bytes N   Maximum restored APK size in bytes (default: 4294967296 on 64-bit)
-  --buffer-mib N  Shared in-flight packet buffer budget in MiB (default: 32)
+  --buffer-mib N  Shared in-flight packet buffer budget in MiB (default: 40)
   -h, --help      Print help
   -V, --version   Print version
 
@@ -52,14 +54,15 @@ fn run() -> Result<(), Box<dyn Error>> {
     let input = PathBuf::from(input);
     let output = PathBuf::from(args.next().ok_or(USAGE)?);
     let mut threads = 0;
-    let mut level = 19;
+    let mut pack = PackOptions::default();
     let mut budget = None;
     let mut limit = usize::try_from(4u64 << 30).unwrap_or(usize::MAX);
     while let Some(option) = args.next() {
         let value = args.next().ok_or(USAGE)?.into_string().map_err(|_| USAGE)?;
         match option.to_str() {
             Some("--threads") => threads = value.parse()?,
-            Some("--level") if command == "pack" => level = value.parse()?,
+            Some("--level") if command == "pack" => pack.level = value.parse()?,
+            Some("--chunk-stored") if command == "pack" => pack.chunk_stored = value.parse()?,
             Some("--max-bytes") if command == "restore" => limit = value.parse()?,
             Some("--buffer-mib") if command == "restore" => {
                 budget = Some(
@@ -76,15 +79,16 @@ fn run() -> Result<(), Box<dyn Error>> {
         return Err(format!("output already exists: {}", output.display()).into());
     }
     let start = Instant::now();
-    let codec = match budget {
-        Some(n) => Codec::with_stream_budget(threads, n)?,
-        None => Codec::new(threads)?,
+    let codec = match (command == "pack", budget) {
+        (true, _) => Codec::for_packing(threads)?,
+        (false, Some(n)) => Codec::with_stream_budget(threads, n)?,
+        (false, None) => Codec::new(threads)?,
     };
     let input_bytes = fs::metadata(&input)?.len();
     let mut temp = temporary_output(&output)?;
     let output_bytes = if command == "pack" {
         let data = fs::read(&input)?;
-        let (wire, stats) = codec.pack(&data, level)?;
+        let (wire, stats) = codec.pack_with_options(&data, pack)?;
         temp.write_all(&wire)?;
         println!(
             "groups={} deflate_entries={} transformed_entries={} plan_bytes={}",
@@ -92,7 +96,16 @@ fn run() -> Result<(), Box<dyn Error>> {
         );
         wire.len()
     } else {
-        codec.restore_stream(io::BufReader::new(fs::File::open(input)?), &mut temp, limit)?
+        let source = fs::File::open(input)?;
+        #[cfg(unix)]
+        let restored = if source.metadata()?.is_file() {
+            codec.restore_file(&source, temp.as_file(), limit)?
+        } else {
+            codec.restore_stream(io::BufReader::new(source), &mut temp, limit)?
+        };
+        #[cfg(not(unix))]
+        let restored = codec.restore_stream(io::BufReader::new(source), &mut temp, limit)?;
+        restored
     };
     temp.persist_noclobber(&output).map_err(|e| e.error)?;
     println!(
