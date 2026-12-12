@@ -140,19 +140,32 @@ impl<'a> Writer<'a> {
     }
     #[inline]
     pub fn put_wide(&mut self, bits: u64, n: u8) -> Result<()> {
+        // One literal (15 bits) and a length/distance pair (48 bits) fit in a word.
+        debug_assert!(n <= 63 && bits >> n == 0);
         let old = self.used;
-        self.acc |= bits << old;
-        self.used = old + n;
-        if self.used >= 64 {
-            let target = self
-                .out
-                .get_mut(self.pos..self.pos + 8)
-                .ok_or_else(|| invalid("DEFLATE exceeds declared size"))?;
-            target.copy_from_slice(&self.acc.to_le_bytes());
+        let word = self.acc | (bits << old);
+        let used = old + n;
+        if let Some(target) = self.out[self.pos..].first_chunk_mut::<8>() {
+            // Only complete bytes are committed. The next store can overlap the
+            // rest of this word, but must stay inside this fragment's slice.
+            *target = word.to_le_bytes();
+            if used < 64 {
+                self.pos += usize::from(used / 8);
+                self.acc = word >> (used & !7);
+                self.used = used & 7;
+                return Ok(());
+            }
             self.pos += 8;
-            // A call supplies at most 48 bits, so crossing 64 implies old > 0.
+            // Crossing 64 implies old > 0, including an exact fill.
             self.acc = bits >> (64 - old);
-            self.used -= 64;
+            self.used = used - 64;
+        } else {
+            // Keep the short tail in the accumulator until flush_bytes().
+            if used >= 64 {
+                return Err(invalid("DEFLATE exceeds declared size"));
+            }
+            self.acc = word;
+            self.used = used;
         }
         Ok(())
     }
@@ -198,5 +211,45 @@ impl<'a> Writer<'a> {
     pub fn finish_fragment(mut self) -> Result<()> {
         self.used &= !7;
         self.finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Writer;
+
+    #[test]
+    fn fused_words_at_every_bit_offset_stay_in_the_fragment() {
+        let pair = 0x7234_5678_9abc_def0u64;
+        let next = 0x9876_5432_10abu64;
+        for offset in 0..8 {
+            let prefix = (1u64 << offset) - 1;
+            let expected = u128::from(prefix)
+                | (u128::from(pair) << offset)
+                | (u128::from(next) << (offset + 63))
+                | (0xa5u128 << (offset + 111));
+            let mut guarded = [0xcc; 18];
+            let mut writer = Writer::new(&mut guarded[1..17]);
+            writer.put_wide(prefix, offset).unwrap();
+            writer.put_wide(pair, 63).unwrap();
+            writer.put_wide(next, 48).unwrap();
+            writer.put(0xa5, 17 - offset).unwrap();
+            writer.finish().unwrap();
+            assert_eq!(guarded[1..17], expected.to_le_bytes());
+            assert_eq!((guarded[0], guarded[17]), (0xcc, 0xcc));
+        }
+    }
+
+    #[test]
+    fn short_fragment_drops_only_unfinished_bits() {
+        let mut out = [0; 7];
+        let mut writer = Writer::new(&mut out);
+        writer.put_wide((1 << 63) - 1, 63).unwrap();
+        writer.finish_fragment().unwrap();
+        assert_eq!(out, [0xff; 7]);
+
+        let mut writer = Writer::new(&mut out);
+        writer.put_wide(0, 63).unwrap();
+        assert!(writer.put(0, 1).is_err());
     }
 }

@@ -43,11 +43,16 @@ impl<const N: usize> Book<N> {
         Ok(Self(table))
     }
     #[inline]
-    pub fn write(&self, w: &mut Writer<'_>, symbol: usize) -> Result<()> {
+    pub fn code(&self, symbol: usize) -> Result<Code> {
         let c = self.0[symbol];
         if c.len == 0 {
             return Err(invalid("symbol absent from original Huffman tree"));
         }
+        Ok(c)
+    }
+    #[inline]
+    pub fn write(&self, w: &mut Writer<'_>, symbol: usize) -> Result<()> {
+        let c = self.code(symbol)?;
         w.put(u32::from(c.bits), c.len)
     }
 }

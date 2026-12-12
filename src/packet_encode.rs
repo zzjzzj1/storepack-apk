@@ -472,6 +472,23 @@ mod tests {
     }
 
     #[test]
+    fn dynamic_length_table_boundary_preserves_every_column_layout() {
+        // A single dynamic block. Each sequence emits 'A', then a match of
+        // length 3 and distance 1. Two sequences fit in one 0x33 byte.
+        // The final bytes include EOB and padding for either match count.
+        for (matches, end) in [(256, [0xb3, 0x00]), (257, [0x33, 0x0b])] {
+            let mut raw = vec![
+                0x0d, 0xc0, 0x81, 0, 0, 0, 0, 0x80, 0x20, 0xb6, 0xfc, 0xa5, 0x3e,
+            ];
+            raw.extend([0x33; 127]);
+            raw.extend(end);
+            let parts = deflate::fragments(&raw, matches * 4, usize::MAX).unwrap();
+            assert_eq!(parts[0].columns.runs.len() as u64, matches);
+            check_representations(&raw, parts);
+        }
+    }
+
+    #[test]
     fn each_representation_preserves_stored_and_dynamic_blocks() {
         use flate2::{write::DeflateEncoder, Compression};
         use std::io::Write;

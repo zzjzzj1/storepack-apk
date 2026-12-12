@@ -39,12 +39,16 @@ impl<'a> Sequences<'a> {
         let tag = self.tags.byte()?;
         let mask = (1u8 << self.bits) - 1;
         let mut run = u32::from(tag >> self.bits);
-        if run == u32::from(255u8 >> self.bits) {
+        let mut len = tag & mask;
+        let long_run = run == u32::from(255u8 >> self.bits);
+        if !long_run && len < mask {
+            return Ok((run, len, 0));
+        }
+        if long_run {
             run = run
                 .checked_add(self.long_runs.var()?)
                 .ok_or_else(|| invalid("literal count overflow"))?;
         }
-        let mut len = tag & mask;
         if len == mask {
             len = len
                 .checked_add(self.lengths.byte()?)
@@ -99,7 +103,7 @@ pub(crate) fn pack_sequences(runs: &[u8], lengths: &[u8], bits: u8) -> Result<(V
 pub(crate) struct Distances<'a> {
     tags: Cursor<'a>,
     low: Cursor<'a>,
-    table: &'a [u8],
+    base: [u16; 256],
     split: bool,
 }
 impl<'a> Distances<'a> {
@@ -108,7 +112,7 @@ impl<'a> Distances<'a> {
             return Ok(Self {
                 tags: Cursor(data),
                 low: Cursor(&[]),
-                table: &[],
+                base: [0; 256],
                 split: false,
             });
         }
@@ -117,32 +121,79 @@ impl<'a> Distances<'a> {
         }
         let mut r = Cursor(data);
         let n = r.u32()? as usize;
-        let table = if mode == 2 { r.take(256)? } else { &[] };
+        // Direct tags supply the entire distance minus one. Escape tags supply
+        // its upper seven bits, with the low byte in a separate column.
+        let mut base = [0u16; 256];
+        for i in 0..128 {
+            base[i] = i as u16;
+            base[128 + i] = (i as u16) << 8;
+        }
+        if mode == 2 {
+            let (table, _) = r.take(256)?.as_chunks::<2>();
+            for (slot, &bytes) in base[..128].iter_mut().zip(table) {
+                *slot = u16::from_le_bytes(bytes);
+            }
+        }
         let tags = r.take(n)?;
         Ok(Self {
             tags: Cursor(tags),
             low: Cursor(r.0),
-            table,
+            base,
             split: true,
         })
     }
+    #[inline]
+    fn combine(&self, tag: u8, low: u8) -> u32 {
+        let mask = 0u8.wrapping_sub(tag >> 7);
+        u32::from(self.base[usize::from(tag)]) | u32::from(low & mask)
+    }
+
     #[inline]
     pub fn next(&mut self) -> Result<u32> {
         if !self.split {
             return self.tags.var();
         }
         let tag = self.tags.byte()?;
-        if tag >= 128 {
-            return Ok((u32::from(tag - 128) << 8) | u32::from(self.low.byte()?));
+        let low = self.low.0.first().copied().unwrap_or(0);
+        self.low.take(usize::from(tag >> 7))?;
+        Ok(self.combine(tag, low))
+    }
+
+    #[inline]
+    pub fn next_eight(&mut self) -> Result<[u32; 8]> {
+        if !self.split {
+            let mut distances = [0; 8];
+            for d in &mut distances {
+                *d = self.tags.var()?;
+            }
+            return Ok(distances);
         }
-        if self.table.is_empty() {
-            return Ok(u32::from(tag));
+        let tags: [u8; 8] = self.tags.take(8)?.try_into().unwrap();
+        // Each byte of the product counts escapes up to and including that
+        // tag. The count is at most eight, so carries never cross byte lanes.
+        const ONES: u64 = 0x0101_0101_0101_0101;
+        let flags = (u64::from_le_bytes(tags) >> 7) & ONES;
+        if flags == 0 {
+            return Ok(tags.map(|tag| u32::from(self.base[usize::from(tag)])));
         }
-        let i = 2 * usize::from(tag);
-        Ok(u32::from(u16::from_le_bytes([
-            self.table[i],
-            self.table[i + 1],
-        ])))
+        let prefix = flags.wrapping_mul(ONES);
+        // Shift the inclusive counts by one lane to get zero-based offsets.
+        // Direct tags ignore the speculative low byte selected for them.
+        let offsets = (prefix << 8).to_le_bytes();
+        let available = self.low.0;
+        let consumed = self.low.take((prefix >> 56) as usize)?;
+        let lows = if let Some(bytes) = available.first_chunk::<8>() {
+            u64::from_le_bytes(*bytes)
+        } else {
+            // Near the end of the column only the checked bytes are readable.
+            let mut tail = [0; 8];
+            tail[..consumed.len()].copy_from_slice(consumed);
+            u64::from_le_bytes(tail)
+        };
+        Ok(std::array::from_fn(|i| {
+            let low = (lows >> (8 * offsets[i])) as u8;
+            self.combine(tags[i], low)
+        }))
     }
     pub fn empty(&self) -> bool {
         self.tags.0.is_empty() && self.low.0.is_empty()
@@ -254,7 +305,11 @@ impl<'a> Literals<'a> {
     }
     #[inline]
     pub fn byte_at(&mut self, pos: usize) -> Result<u8> {
-        self.lanes[pos & self.mask].byte()
+        if self.mask == 0 {
+            self.flat.byte()
+        } else {
+            self.lanes[pos & self.mask].byte()
+        }
     }
     pub fn empty(&self) -> bool {
         self.flat.0.is_empty() && self.lanes.iter().all(|r| r.0.is_empty())
@@ -280,4 +335,50 @@ pub(crate) fn pack_literals(bytes: &[u8], positions: &[u8], bits: u8) -> Vec<u8>
         out.extend(lane);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Distances;
+
+    #[test]
+    fn eight_tags_consume_exactly_their_low_bytes() {
+        for mode in [1, 2] {
+            for mask in 0..=255u8 {
+                let mut data = 16u32.to_le_bytes().to_vec();
+                if mode == 2 {
+                    for i in 0..128u16 {
+                        data.extend_from_slice(&(3000 + i).to_le_bytes());
+                    }
+                }
+                // The last group has seven low bytes and a final direct tag.
+                // This also exercises the short tail after a variable advance.
+                let escapes = 0x7f00u16 | u16::from(mask);
+                let mut low = Vec::new();
+                let mut expected = [0u32; 16];
+                for (i, value) in expected.iter_mut().enumerate() {
+                    let tag = (i * 7) as u8;
+                    if escapes & (1 << i) != 0 {
+                        let byte = 200 + i as u8;
+                        data.push(128 + tag);
+                        low.push(byte);
+                        *value = (u32::from(tag) << 8) | u32::from(byte);
+                    } else {
+                        data.push(tag);
+                        *value = u32::from(tag) + if mode == 2 { 3000 } else { 0 };
+                    }
+                }
+                data.extend(low);
+                let mut reader = Distances::new(&data, mode).unwrap();
+                assert_eq!(reader.next_eight().unwrap(), expected[..8]);
+                assert_eq!(reader.next_eight().unwrap(), expected[8..]);
+                assert!(reader.empty());
+
+                data.pop();
+                let mut short = Distances::new(&data, mode).unwrap();
+                assert_eq!(short.next_eight().unwrap(), expected[..8]);
+                assert!(short.next_eight().is_err());
+            }
+        }
+    }
 }

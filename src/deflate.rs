@@ -1,9 +1,10 @@
 //! The server decodes DEFLATE symbols, never copying a byte from the LZ window.
 //! The client emits canonical Huffman codes from the original tables.
 use crate::bytes::{invalid, var, Bits, Cursor, Result, Writer};
-use crate::huffman::{fixed, fixed_lookups, Book, Lookup, Trees};
+use crate::huffman::{fixed, fixed_lookups, Book, Code, Lookup, Trees};
 use crate::tokens::{Distances, Literals, Sequences};
 use std::ops::Range;
+use std::sync::LazyLock;
 
 #[derive(Clone, Default)]
 pub(crate) struct Columns {
@@ -165,18 +166,23 @@ fn write_dynamic(r: &mut Cursor<'_>, w: &mut Writer<'_>) -> Result<Trees> {
     if nc > 15 {
         return Err(invalid("bad code-length alphabet size"));
     }
-    w.put(nl as u32, 5)?;
-    w.put(nd as u32, 5)?;
-    w.put(nc as u32, 4)?;
+    w.put(
+        u32::from(nl) | (u32::from(nd) << 5) | (u32::from(nc) << 10),
+        14,
+    )?;
+    // Up to 19 three-bit code lengths fit in a single wide write.
+    let count = 4 + nc;
+    let mut alphabet = 0u64;
     let mut cl = [0; 19];
-    for &symbol in &CL_ORDER[..4 + nc as usize] {
+    for (i, &symbol) in CL_ORDER[..usize::from(count)].iter().enumerate() {
         let n = r.byte()?;
         if n > 7 {
             return Err(invalid("invalid code-length alphabet"));
         }
         cl[symbol] = n;
-        w.put(n as u32, 3)?;
+        alphabet |= u64::from(n) << (3 * i);
     }
+    w.put_wide(alphabet, 3 * count)?;
     let book = Book::<19>::from_lengths(&cl)?;
     while !lengths.done() {
         let t = r.byte()?;
@@ -187,8 +193,11 @@ fn write_dynamic(r: &mut Cursor<'_>, w: &mut Writer<'_>) -> Result<Trees> {
             20..=27 => (17, t - 20, 3),
             _ => (18, t - 28, 7),
         };
-        book.write(w, sym)?;
-        w.put(u32::from(bits), n)?;
+        let code = book.code(sym)?;
+        w.put(
+            u32::from(code.bits) | (u32::from(bits) << code.len),
+            code.len + n,
+        )?;
     }
     lengths.trees()
 }
@@ -313,29 +322,120 @@ pub(crate) fn fragments(raw: &[u8], expected: u64, target: usize) -> Result<Vec<
     Ok(parts)
 }
 
+// A length uses up to 15 Huffman bits and five extra bits. A zero width
+// marks a symbol absent from this block's tree, checked only if referenced.
+#[derive(Clone, Copy)]
+struct EncodedLength {
+    bits: u32,
+    width: u8,
+}
+
+#[inline]
+fn encode_length(ll: &Book<288>, length: LengthCode) -> EncodedLength {
+    let code = ll.0[usize::from(length.symbol)];
+    EncodedLength {
+        bits: u32::from(code.bits) | (u32::from(length.extra) << code.len),
+        width: if code.len == 0 {
+            0
+        } else {
+            code.len + length.width
+        },
+    }
+}
+
+type LengthTable = [EncodedLength; LENGTH_CODES.len()];
+static FIXED_LENGTHS: LazyLock<LengthTable> = LazyLock::new(|| length_table(&fixed().ll));
+
+fn length_table(ll: &Book<288>) -> LengthTable {
+    LENGTH_CODES.map(|length| encode_length(ll, length))
+}
+
 #[inline]
 fn write_run(
-    c: &mut Readers<'_>,
+    literals: &mut Literals<'_>,
     w: &mut Writer<'_>,
     ll: &Book<288>,
     count: u32,
     position: u64,
-) -> Result<u64> {
-    if count == 0 {
-        return Ok(0);
-    }
+) -> Result<()> {
     let n = count as usize;
-    if c.literals.mask == 0 {
-        for &literal in c.literals.contiguous(n)? {
+    if literals.mask == 0 {
+        for &literal in literals.contiguous(n)? {
             ll.write(w, usize::from(literal))?;
         }
     } else {
         for i in 0..n {
-            let byte = c.literals.byte_at((position as usize).wrapping_add(i))?;
+            let byte = literals.byte_at((position as usize).wrapping_add(i))?;
             ll.write(w, usize::from(byte))?;
         }
     }
-    Ok(u64::from(count))
+    Ok(())
+}
+
+#[inline]
+fn write_matches(
+    c: &mut Readers<'_>,
+    w: &mut Writer<'_>,
+    trees: &Trees,
+    lengths: Option<&LengthTable>,
+    matches: u32,
+    mut produced: u64,
+) -> Result<u64> {
+    let mut emit = |distance_minus_one: u32| -> Result<()> {
+        let (run, delta, alt) = c.sequences.next()?;
+        // Fuse the last literal with the match. Runs of zero or one skip the
+        // literal loop entirely. A longer run still advances the lane phase.
+        if run > 1 {
+            write_run(&mut c.literals, w, &trees.ll, run - 1, produced)?;
+            produced += u64::from(run - 1);
+        }
+        let literal = if run == 0 {
+            Code::default()
+        } else {
+            let byte = c.literals.byte_at(produced as usize)?;
+            produced += 1;
+            trees.ll.code(usize::from(byte))?
+        };
+        if alt > 1 {
+            return Err(invalid("invalid length-258 variant"));
+        }
+        let index = usize::from(delta) + usize::from(alt);
+        let length = match lengths {
+            Some(table) => table[index],
+            None => encode_length(&trees.ll, LENGTH_CODES[index]),
+        };
+        if distance_minus_one >= 32768 || u64::from(distance_minus_one) >= produced {
+            return Err(invalid("invalid replay distance"));
+        }
+        let slot = if distance_minus_one < 4 {
+            distance_minus_one
+        } else {
+            let hi = 31 - distance_minus_one.leading_zeros();
+            2 * hi + ((distance_minus_one >> (hi - 1)) & 1)
+        } as usize;
+        let distance = trees.dd.0[slot];
+        if length.width == 0 || distance.len == 0 {
+            return Err(invalid("match absent from Huffman tree"));
+        }
+        let extra = distance_minus_one + 1 - u32::from(DBASE[slot]);
+        let distance_bits = u64::from(distance.bits) | (u64::from(extra) << distance.len);
+        let pair = u64::from(length.bits) | (distance_bits << length.width);
+        w.put_wide(
+            u64::from(literal.bits) | (pair << literal.len),
+            literal.len + length.width + distance.len + DEXTRA[slot],
+        )?;
+        produced += u64::from(delta) + 3;
+        Ok(())
+    };
+    for _ in 0..matches / 8 {
+        for distance in c.distances.next_eight()? {
+            emit(distance)?;
+        }
+    }
+    for _ in 0..matches % 8 {
+        emit(c.distances.next()?)?;
+    }
+    Ok(produced)
 }
 
 pub(crate) fn replay(
@@ -374,7 +474,8 @@ pub(crate) fn replay(
             produced += u64::from(len);
         } else {
             let dynamic;
-            let trees = if op >> 1 == 1 {
+            let is_fixed = op >> 1 == 1;
+            let trees = if is_fixed {
                 fixed()
             } else {
                 dynamic = write_dynamic(&mut c.headers, &mut w)?;
@@ -382,45 +483,27 @@ pub(crate) fn replay(
             };
             let matches = c.headers.var()?;
             let tail = if packet { c.headers.var()? } else { 0 };
-            for _ in 0..matches {
-                let (run, delta, alt) = c.sequences.next()?;
-                produced += write_run(c, &mut w, &trees.ll, run, produced)?;
-                let len = u32::from(delta) + 3;
-                if alt > 1 {
-                    return Err(invalid("invalid length-258 variant"));
-                }
-                let length = LENGTH_CODES[usize::from(delta) + usize::from(alt)];
-                let d = c.distances.next()?;
-                if d >= 32768 || u64::from(d) >= produced {
-                    return Err(invalid("invalid replay distance"));
-                }
-                let ds = if d < 4 {
-                    d
+            if matches != 0 {
+                let dynamic_lengths;
+                let lengths = if is_fixed {
+                    Some(&*FIXED_LENGTHS)
+                } else if (matches as usize) < LENGTH_CODES.len() {
+                    // A small block can encode every match with less work
+                    // than preparing all 257 possible lengths.
+                    None
                 } else {
-                    let hi = 31 - d.leading_zeros();
-                    2 * hi + ((d >> (hi - 1)) & 1)
-                } as usize;
-                let lc = trees.ll.0[usize::from(length.symbol)];
-                let dc = trees.dd.0[ds];
-                if lc.len == 0 || dc.len == 0 {
-                    return Err(invalid("match absent from Huffman tree"));
-                }
-                let length_bits = u64::from(lc.bits) | (u64::from(length.extra) << lc.len);
-                let distance_bits =
-                    u64::from(dc.bits) | (u64::from(d + 1 - u32::from(DBASE[ds])) << dc.len);
-                let length_width = lc.len + length.width;
-                w.put_wide(
-                    length_bits | (distance_bits << length_width),
-                    length_width + dc.len + DEXTRA[ds],
-                )?;
-                produced += u64::from(len);
+                    dynamic_lengths = length_table(&trees.ll);
+                    Some(&dynamic_lengths)
+                };
+                produced = write_matches(c, &mut w, trees, lengths, matches, produced)?;
             }
             let tail = if packet {
                 tail
             } else {
                 c.sequences.legacy_tail()?
             };
-            produced += write_run(c, &mut w, &trees.ll, tail, produced)?;
+            write_run(&mut c.literals, &mut w, &trees.ll, tail, produced)?;
+            produced += u64::from(tail);
             trees.ll.write(&mut w, 256)?;
         }
         if let Some(left) = &mut blocks {
