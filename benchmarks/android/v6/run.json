@@ -1,0 +1,23 @@
+{
+  "date": "2026-12-12",
+  "model": "REDMI K80 Ultra",
+  "android": "17",
+  "soc": "MT6991",
+  "abi": "arm64-v8a",
+  "page_size": 4096,
+  "zstd": "1.5.7",
+  "level": 19,
+  "storepack": "0.6.0",
+  "workers": 4,
+  "budget_mib": 40,
+  "rounds": 6,
+  "warmup": 1,
+  "cpu_window_ns": 20000000,
+  "input_cache": "file pages",
+  "api": "apk_replay_restore_stream",
+  "bench_sha256": "16cb8d5f8940eef1a16b3b0e1348b6886d30da7b7bfa8be163af13482d837a3a",
+  "lib_sha256": "1580f6b13d9d642b1394fa85f444a238ca7250fa5fc9c51be7bea3ce4f18c2c3",
+  "measured_src_commit": "abe003a1a387efdd95992f7e5368827eceb17f22",
+  "accepted": 2800,
+  "formal": 2400
+}

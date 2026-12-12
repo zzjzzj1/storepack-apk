@@ -1,0 +1,13 @@
+{
+  "projects": {
+    "microsoft/preflate-rs": "4c1c8332eac4dd2b19fbd083907cab080cb017de",
+    "google/wuffs": "2d3f9c7f626b6e53a5792fc65768d7938699890f",
+    "memorysafety/zlib-rs": "7daf3c0d95f2ea56a464d0b71097e7079bf43430",
+    "madler/zlib": "279160859f4f93fd9f70eca68d5a1a5dd8ebd10e",
+    "golang/go": "go1.25.0"
+  },
+  "zip_sha256": {
+    "deflate-corpus.zip": "40676f14f5f4aaf67de191aa4ebbb5652478d3a3b285b3b0e2e24fc1b6d2b5d3",
+    "deflate-corpus-v5.zip": "dcda6bea3a9c476d2e045825fcc94b681c89812d78a7afca74044c17aef58819"
+  }
+}

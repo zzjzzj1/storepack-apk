@@ -429,6 +429,73 @@ pub(crate) fn pack(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Bypass size-based fallback for this check. A copy of the input bytes
+    // would pass the ZIP comparison without ever exercising Huffman replay.
+    #[test]
+    #[ignore = "run python3 tests/deflate/verify.py to fetch and verify the pinned inputs"]
+    fn public_deflate_corpus() {
+        use std::{fs, path::PathBuf};
+
+        let root = PathBuf::from(std::env::var_os("STOREPACK_DEFLATE_DIR").unwrap());
+        let server = crate::Codec::for_packing(6).unwrap();
+        for (name, magic) in [
+            ("deflate-corpus.zip", packet::MAGIC),
+            ("deflate-corpus-v5.zip", packet::MAGIC_V5),
+        ] {
+            let original = fs::read(root.join(name)).unwrap();
+            if magic == packet::MAGIC {
+                let entries = zip::entries(&original, MAX_OUTPUT).unwrap();
+                assert_eq!(entries.len(), 74);
+                for (i, entry) in entries.iter().enumerate() {
+                    let raw = &original[entry.range.clone()];
+                    let parts = deflate::fragments(raw, entry.expanded, usize::MAX)
+                        .unwrap_or_else(|e| panic!("DEFLATE case {}: {e}", i + 1));
+                    assert_eq!(parts.len(), 1);
+                    assert_eq!(parts[0].range, 0..raw.len());
+                    check_representations(raw, parts);
+                }
+            }
+            let (wire, stats) = server.pack(&original, 19).unwrap();
+            assert_eq!(&wire[..8], magic);
+            assert_eq!(stats.deflate_entries, 74);
+            assert_eq!(stats.transformed_entries, 74);
+            #[cfg(unix)]
+            let source = {
+                use std::io::Write;
+                let mut file = tempfile::tempfile().unwrap();
+                file.write_all(&wire).unwrap();
+                file
+            };
+            for threads in [1, 2, 4, 8] {
+                let client = crate::Codec::new(threads).unwrap();
+                let size = original.len();
+                let same = |bytes: &[u8], api| {
+                    assert!(bytes == original, "{name}, {api}, {threads} threads");
+                };
+                same(&client.restore(&wire, size).unwrap(), "restore");
+                let mut buf = vec![0; size];
+                client.restore_into(&wire, &mut buf).unwrap();
+                same(&buf, "restore_into");
+                buf.clear();
+                assert_eq!(
+                    client.restore_stream(&wire[..], &mut buf, size).unwrap(),
+                    size
+                );
+                same(&buf, "restore_stream");
+                #[cfg(unix)]
+                {
+                    use std::io::Read;
+                    let mut file = tempfile::tempfile().unwrap();
+                    assert_eq!(client.restore_file(&source, &file, size).unwrap(), size);
+                    buf.clear();
+                    file.read_to_end(&mut buf).unwrap();
+                    same(&buf, "restore_file");
+                }
+            }
+        }
+    }
+
     #[test]
     fn each_match_representation_replays_unaligned_fragments() {
         // Every block after the first starts with a match referring to the previous block.
@@ -523,6 +590,7 @@ mod tests {
             for bits in [4, 5] {
                 seq.push(tokens::pack_sequences(&c.runs, &c.lengths, bits).unwrap());
             }
+            assert_eq!((seq.len(), ds.len()), (3, 3));
             for bits in 0..=3 {
                 let mut record = rec.clone();
                 if bits != 0 && f.continuation {
@@ -547,7 +615,11 @@ mod tests {
                             }),
                         )
                         .unwrap();
-                        assert_eq!(restored, raw[f.range.clone()]);
+                        assert!(
+                            restored == raw[f.range.clone()],
+                            "fragment {:?}, literal_bits={bits}, sequences={s}, distances={d}",
+                            f.range
+                        );
                     }
                 }
             }

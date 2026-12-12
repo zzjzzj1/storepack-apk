@@ -11,3 +11,7 @@ StorePack APK is distributed under the [MIT license](LICENSE). Each dependency r
 | [tempfile](https://github.com/Stebalien/tempfile) | CLI output staging and legacy-format staging | MIT or Apache-2.0 |
 
 Dependency versions and registry checksums are pinned in [Cargo.lock](Cargo.lock). The [release packaging script](scripts/package.py) collects upstream license files from the resolved dependency sources, including the embedded Zstandard license, Rust standard-library credits and the Linux musl notice where applicable.
+
+## Test data
+
+The [DEFLATE verification script](tests/deflate/README.md) fetches pinned test inputs from preflate-rs, Wuffs, Go, zlib-rs and zlib. Each input remains subject to the terms of its upstream project. The repository and CLI archives omit the downloaded corpora and third-party Android packages. The [Android benchmark](benchmarks/android/README.md) includes file identifiers, checksums and measurements for reproducibility.

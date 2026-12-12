@@ -179,19 +179,16 @@ def intro(apps, *, top_suite=False):
             f'**{cold_overhead_per_100_mib(apps):.3f} 秒**。')
 
 
-def benefits(cohort):
-    orig, direct, _, wire = sizes(cohort)
+def benefits(count, orig, direct, wire, direct_s, wire_s):
     direct100, wire100 = 100*direct/orig, 100*wire/orig
     shipments = 165_200_000
     installs = 30
     downloads = shipments * installs
     lines = [
-        '**只算新增手机的首次安装。** 小米 2025 年全球智能手机出货量为 **1.652 亿台**。取这个出货规模，'
-        f'假设每台新机从应用商店下载 {installs} 款应用，每款交付一个平均 100 MiB 的完整 APK，'
-        f'对应 **{downloads/1e8:.2f} 亿次下载**。出货量来自年报，安装次数、分发渠道和包大小是本模型的假设。'
-        '[小米集团 2025 年报，第 12 页](https://ir.mi.com/system/files-encrypted/nasdaq_kms/assets/2026/04/28/5-29-08/Xiaomi%202025%20AR_EN.pdf#page=14)', '',
-        f'按 {len(cohort)} 款应用的实测总字节比例折算，100 MiB 原包经直接 Zstd 压缩后为 {direct100:.2f} MiB，'
-        f'经 StorePack 压缩后为 {wire100:.2f} MiB。两种 CDN 计费方式分别估算。[实测样本与方法](#真机基准)', '',
+        '[小米 2025 年报](https://ir.mi.com/system/files-encrypted/nasdaq_kms/assets/2026/04/28/5-29-08/Xiaomi%202025%20AR_EN.pdf#page=14)'
+        f'披露全球智能手机出货量为 **{shipments/1e8:.3f} 亿台**。假设每台新机首次安装 {installs} 款应用，'
+        f'每款完整 APK 平均 100 MiB，全年共 **{downloads/1e8:.2f} 亿次下载**。'
+        f'按 [{count} 款应用的实测比例](#真机基准)估算，以下收益仅计新增设备，未计存量设备的新装、重装和升级。', '',
         '| 现有分发方案 | 每次下载少传 | 每台新机少传 | 全年少传 | 按流量计费年省 | 按峰值带宽计费年省 |',
         '| --- | ---: | ---: | ---: | ---: | ---: |',
     ]
@@ -202,27 +199,23 @@ def benefits(cohort):
         bandwidth_cost = avg_mbps * 2 * .48 * 365
         lines.append(f'| {baseline} | {saved:.2f} MiB | {installs*saved:.1f} MiB | '
                      f'{annual_mib/2**30:.2f} PiB | **{traffic_cost/1e4:,.0f} 万元** | **{bandwidth_cost/1e4:,.0f} 万元** |')
-    direct_s, wire_s = [cold_seconds_per_100_mib(cohort, codec) for codec in ('zstd', 'sp05')]
-    lines.extend(['', '**这是只计新增设备的保守估算。** 存量手机上的新装、重装、全量升级，以及差分升级回退到全量包，'
-                  '都会增加可节省的流量。覆盖这些场景后，商店的实际收益可以远高于表中数值。'
-                  '按流量计费时，在包大小、压缩比例和单价相同的条件下，完整 APK 下载量翻倍，节省的费用也翻倍。', '',
-                  '流量按 0.11 元/GiB，1 PiB = 2³⁰ MiB。带宽按 0.48 元/(Mbps·天)、全年 365 天估算，'
-                  '假设节省的流量与商店计费高峰重合，峰值带宽降幅为平均降幅的 2 倍。'
-                  '商店可用自身渠道的完整 APK 下载量、包体分布和 CDN 合同单价替换这些假设。', '',
-                  '**从下载到可安装。** 假设先下载、再还原，耗时等于下载大小除以有效下载速度，再加上端侧还原耗时。'
-                  '将各应用冷读还原的六轮中位数相加，按原包总大小折算到每 100 MiB，'
-                  f'直接 Zstd 约需 {direct_s:.3f} 秒，StorePack 约需 {wire_s:.3f} 秒。原包直发可直接交给安装器。', '',
+    lines.extend(['', '两种计费方式独立估算。流量单价假设为 0.11 元/GiB，带宽单价为 0.48 元/(Mbps·天)，'
+                  '按 365 天计算。带宽模型假设计费高峰时的带宽降幅为平均降幅的 2 倍。', '',
+                  '**下载到可安装的时间。** 按先下载、再还原 100 MiB 原包估算。'
+                  f'直接 Zstd 需下载 {direct100:.2f} MiB，StorePack 需下载 {wire100:.2f} MiB。'
+                  '还原耗时取真机冷读实测值。', '',
                   '| 有效下载速度 | StorePack 下载并还原 | 比原始 APK 直发缩短 | 比直接 Zstd 缩短 |',
                   '| --- | ---: | ---: | ---: |'])
-    for speed in (5,10):
-        ready = wire100/speed + wire_s
-        lines.append(f'| {speed} MiB/s | {ready:.2f} 秒 | **{100/speed-ready:.2f} 秒** | '
-                     f'**{direct100/speed+direct_s-ready:.2f} 秒** |')
-    lines.extend(['', '表中时间为串行模型估算。边下载边还原时，网络与解码可以重叠，端到端收益取决于商店的下载和安装链路。'])
+    for speed in (5, 10):
+        ready = wire100 / speed + wire_s
+        raw, zstd = 100 / speed, direct100 / speed + direct_s
+        lines.append(f'| {speed} MiB/s | {ready:.2f} 秒 | **{raw-ready:.2f} 秒（{1-ready/raw:.2%}）** | '
+                     f'**{zstd-ready:.2f} 秒（{1-ready/zstd:.2%}）** |')
+    lines.extend(['', '边下载边还原时，网络和解码可以重叠。表中未计系统安装与首次启动。'])
     return '\n'.join(lines)
 
 
-def overview_table(packages, methods, by_app, original):
+def overview_table(packages, methods, by_app, original, labels=LABELS):
     per_100_mib = 100 * MIB / original
     normalized = {}
     for method in methods:
@@ -237,7 +230,7 @@ def overview_table(packages, methods, by_app, original):
     for method, (size, elapsed) in normalized.items():
         saved = 1 - size / baseline
         saving = '基准' if method == 'zstd' else cell(saved, '{:.2%}', 1 - smallest / baseline)
-        lines.append(table_row(LABELS[method], cell(size, '{:.2f} MiB', smallest),
+        lines.append(table_row(labels[method], cell(size, '{:.2f} MiB', smallest),
                                saving, cell(elapsed, '{:.3f} 秒', fastest)))
     return lines
 
@@ -429,53 +422,98 @@ def verify_preflate_cpu(records, path):
             raise ValueError(f"preflate-rs peak CPU mismatch for {r['name']}")
 
 
+def current_report(check_cpu):
+    from v6 import score
+    apps = score.load()
+    run = json.loads((score.HERE / 'run.json').read_text())
+    # Match the one-off preflate-rs records to the very same signed APKs.
+    baseline = {
+        'device': {key: run[key] for key in ('model', 'android', 'soc', 'abi')},
+        'level': run['level'], 'zstd_version': run['zstd'],
+        'applications': [dict(package=a['package'], name=a['name'], version=a['version'],
+                              original_bytes=a['apk_bytes'], input_sha256={'source': a['apk_sha256']})
+                         for a in apps[:20]],
+    }
+    preflate = load_preflate(HERE / 'preflate-once.json', baseline)
+    if check_cpu:
+        verify_cpu(apps, score.HERE / 'cpu-slices.json.gz')
+        verify_preflate_cpu(preflate, HERE / 'preflate-once-cpu-slices.json.gz')
+    subset = [a for a in apps[:20] if preflate[a['package']]['status'] == 'verified']
+    if len(subset) != 15:
+        raise ValueError('Expected 15 validated preflate-rs cases')
+    reference = {}
+    for app in subset:
+        package = app['package']
+        entry = preflate[package]
+        reference[package] = {
+            'zstd': Measurement(app['zstd_bytes'], formal(app, 'cold', 'zstd'), []),
+            'v6': Measurement(app['apkr_bytes'], formal(app, 'cold', 'v6'), []),
+            'preflate': Measurement(entry['wire_bytes'], [entry], []),
+        }
+    table = overview_table(list(reference), ('zstd', 'v6', 'preflate'), reference,
+                           score.total(subset, 'apk_bytes'), {**LABELS, 'v6': 'StorePack 0.6.0'})
+    savings = benefits(len(apps), score.total(apps, 'apk_bytes'),
+                       score.total(apps, 'zstd_bytes'), score.total(apps, 'apkr_bytes'),
+                       score.scale(apps, 'cold_zstd_restore_ms') / 1000,
+                       score.scale(apps, 'cold_v6_restore_ms') / 1000)
+    products = {score.HERE / 'results.md': score.results_md(apps),
+                score.HERE / 'results.csv': score.csv_results(apps)}
+    return score.intro(apps), savings, score.benchmark(apps, table), products
+
+
+def custom_report(path, check_cpu):
+    # Retain the --data interface for files produced by three_way.py.
+    baseline = json.loads(path.read_text())
+    recorded = baseline['applications']
+    validate(recorded)
+    apps = selected_apps(recorded)
+    if not apps:
+        raise ValueError('no applications selected for the benchmark')
+    supplemental = path.with_name('preflate-once.json')
+    preflate = load_preflate(supplemental, baseline) if supplemental.is_file() else None
+    if check_cpu:
+        verify_cpu(recorded, path.with_name('three-way-cpu-slices.json.gz'))
+        if preflate:
+            verify_preflate_cpu(preflate, path.with_name('preflate-once-cpu-slices.json.gz'))
+    by_app = collect_measurements(apps, preflate)
+    products = {path.with_name('three-way.md'): details(apps, by_app)}
+    published = selected_apps(json.loads(DATA.read_text())['applications']) if DATA.is_file() else []
+    top_suite = {a['package'] for a in apps} == {a['package'] for a in published}
+    overview = intro(apps, top_suite=top_suite)
+    orig, direct, _, wire = sizes(apps)
+    savings = benefits(len(apps), orig, direct, wire, cold_seconds_per_100_mib(apps, 'zstd'),
+                       cold_seconds_per_100_mib(apps, 'sp05'))
+    return overview, savings, render(apps, by_app), products
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--data', type=Path, default=DATA)
+    parser.add_argument('--data', type=Path, help='Optional custom input produced by three_way.py')
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--check', type=Path, metavar='README')
     group.add_argument('--write', type=Path, metavar='README')
     parser.add_argument('--verify-cpu', action='store_true')
     args = parser.parse_args()
-    baseline = json.loads(args.data.read_text())
-    recorded = baseline['applications']
-    validate(recorded)
-    apps = selected_apps(recorded)
-    if not apps:
-        parser.error('no applications selected for the benchmark')
-    supplemental = args.data.with_name('preflate-once.json')
-    preflate = load_preflate(supplemental, baseline) if supplemental.is_file() or args.data.resolve() == DATA else None
-    if args.verify_cpu:
-        verify_cpu(recorded, args.data.with_name('three-way-cpu-slices.json.gz'))
-        if preflate:
-            verify_preflate_cpu(preflate, args.data.with_name('preflate-once-cpu-slices.json.gz'))
-    by_app = collect_measurements(apps, preflate)
+    if args.data:
+        overview, savings, benchmark, products = custom_report(args.data, args.verify_cpu)
+    else:
+        overview, savings, benchmark, products = current_report(args.verify_cpu)
     path = args.check or args.write
     if not path:
-        print(render(apps, by_app))
+        print(benchmark)
         return
-    original = path.read_text()
-    content = original
-    top_suite = args.data.resolve() == DATA
-    if not top_suite and DATA.is_file():
-        published = selected_apps(json.loads(DATA.read_text())['applications'])
-        top_suite = {app['package'] for app in apps} == {app['package'] for app in published}
-    for name, body in [
-        ('summary', intro(apps, top_suite=top_suite)),
-        ('benefits', benefits(apps)),
-        ('benchmark', render(apps, by_app)),
-    ]:
-        start, end = [f'<!-- android-{name}-{side} -->' for side in ('start','end')]
+    content = path.read_text(encoding='utf-8')
+    for name, body in [('summary', overview), ('benefits', savings), ('benchmark', benchmark)]:
+        start, end = [f'<!-- android-{name}-{side} -->' for side in ('start', 'end')]
         before, rest = content.split(start)
         _, after = rest.split(end)
         content = before + start + '\n\n' + body + '\n\n' + end + after
-    detail_path = args.data.with_name('three-way.md')
-    detail = details(apps, by_app)
-    if args.write:
-        path.write_text(content)
-        detail_path.write_text(detail)
-    elif original != content or not detail_path.exists() or detail_path.read_text() != detail:
-        raise SystemExit('Benchmark documentation differs from measured trials')
+    products[path] = content
+    for target, text in products.items():
+        if args.write:
+            target.write_text(text, encoding='utf-8')
+        elif not target.exists() or target.read_text(encoding='utf-8') != text:
+            raise SystemExit(f'{target} differs from measured trials')
 
 
 if __name__ == '__main__':
