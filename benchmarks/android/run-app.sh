@@ -1,46 +1,41 @@
 #!/system/bin/sh
+# Replay the published pair order for one device and case. The work directory
+# must contain trials.csv, base.apk, base.apk.zst, store.apkr and the binaries.
 set -eu
+umask 077
+cd "$1"
+export LD_LIBRARY_PATH="$PWD"
+device=$2
+case_id=$3
+test -f base.apk
+size=$(stat -c %s base.apk)
+./sync-inputs base.apk.zst store.apkr
+job=$(mktemp -d "$PWD/measure.XXXXXXXX")
+trap 'rm -f "$job/order" "$job/out.apk"; rmdir "$job"' EXIT
+awk -F, -v d="$device" -v id="$case_id" '
+    $1 == d && $2 == id {print $3, $4, $5; n++}
+    END {if (n != 28) exit 1}
+' trials.csv > "$job/order"
 
-root=$1
-reference=$2
-expected=$3
-offset=$4
-decoder=${5:-./phone-bench}
-cd "$root"
-export LD_LIBRARY_PATH="$root"
-test -r "$reference"
-test "$(stat -c %s "$reference")" = "$expected"
-test ! -e restored.apk
-./sync-inputs v4.apkr base.apk.zst
-
-snapshot() {
-    printf 'state round=%s ' "$1"
-    dumpsys battery | grep 'temperature:' | tr -d '\n'
-    printf ' '
-    dumpsys thermalservice | grep 'Thermal Status' | head -1
-}
-
-printf 'environment arch=%s ref_bytes=%s fs=%s\n' "$(uname -m)" "$expected" "$(stat -f -c %T .)"
-snapshot start
-for round in 0 1 2 3 4 5 6; do
-    for step in 0 1 2 3; do
-        case $(( (round + step + offset) % 4 )) in
-            0) cache=warm; mode=v4; threads=4; wire=v4.apkr;;
-            1) cache=cold; mode=zstd; threads=1; wire=base.apk.zst;;
-            2) cache=warm; mode=zstd; threads=1; wire=base.apk.zst;;
-            3) cache=cold; mode=v4; threads=4; wire=v4.apkr;;
-        esac
-        printf 'trial %d %s %s %d\n' "$round" "$cache" "$mode" "$threads"
-        ./phone-bench cache "$cache" "$wire"
-        "$decoder" "$mode" "$wire" restored.apk "$threads" "$expected"
-        if ! cmp -s "$reference" restored.apk; then
-            echo 'ERROR: output differs from installed APK' >&2
-            exit 1
-        fi
-        printf 'verified\n'
-        rm restored.apk
-        sleep 0.5
-    done
-done
-snapshot end
-printf 'complete\n'
+while read -r round cache method; do
+    case "$method" in
+        zstd) wire=base.apk.zst; mode=zstd; threads=1; budget=0;;
+        storepack) wire=store.apkr; mode=stream; threads=4; budget=40;;
+        *) exit 2;;
+    esac
+    printf 'trial %s %s %s\n' "$round" "$cache" "$method"
+    state=$(./phone-bench cache "$cache" "$wire")
+    printf '%s\n' "$state"
+    resident=$(printf '%s' "$state" | sed -n 's/.*"resident_pages":\([0-9]*\).*/\1/p')
+    total=$(printf '%s' "$state" | sed -n 's/.*"total_pages":\([0-9]*\).*/\1/p')
+    test "$total" -gt 0
+    case "$cache" in
+        cold) test "$resident" -eq 0;;
+        warm) test "$resident" -eq "$total";;
+        *) exit 2;;
+    esac
+    ./phone-bench "$mode" "$wire" "$job/out.apk" "$threads" "$size" "$budget"
+    cmp -s base.apk "$job/out.apk" || { echo "APK mismatch" >&2; exit 1; }
+    rm "$job/out.apk"
+    echo verified
+done < "$job/order"

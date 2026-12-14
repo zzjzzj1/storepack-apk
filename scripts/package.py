@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tarfile
@@ -56,6 +57,26 @@ def collect_licenses(target, destination):
     return packages[resolve['root']]['version']
 
 
+def copy_documents(contents, version):
+    """Resolve source-tree links against the matching release tag in CLI archives."""
+    docs = ('LICENSE', 'README.md', 'CHANGELOG.md', 'THIRD-PARTY.md')
+    base = f'https://github.com/zzjzzj1/storepack-apk/blob/v{version}/'
+
+    def link(match):
+        target = match.group(1)
+        if target.startswith(('#', 'https://', 'http://')) or target.split('#')[0] in docs:
+            return match.group(0)
+        return f']({base}{target})'
+
+    for name in docs:
+        source = ROOT / name
+        if source.suffix == '.md':
+            text = re.sub(r'\]\(([^)\s]+)\)', link, source.read_text(encoding='utf-8'))
+            (contents / name).write_text(text, encoding='utf-8')
+        else:
+            shutil.copy2(source, contents / name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, required=True)
@@ -70,8 +91,7 @@ def main():
         version = collect_licenses(args.target, contents / 'licenses')
         shutil.copy2(args.binary, contents / 'storepack-apk')
         (contents / 'storepack-apk').chmod(0o755)
-        for name in ('LICENSE', 'THIRD-PARTY.md', 'README.md'):
-            shutil.copy2(ROOT / name, contents / name)
+        copy_documents(contents, version)
         outfile = args.out_dir / f'storepack-apk-v{version}-{args.platform}.tar.gz'
         with tarfile.open(outfile, 'w:gz') as archive:
             for path in sorted(contents.iterdir()):

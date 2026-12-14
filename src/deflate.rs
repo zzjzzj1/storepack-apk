@@ -350,6 +350,23 @@ fn length_table(ll: &Book<288>) -> LengthTable {
     LENGTH_CODES.map(|length| encode_length(ll, length))
 }
 
+// Codes are already in emission order. Build two independent pairs of at
+// most 30 bits each. The writer handles carry from a preceding partial byte.
+#[inline(always)]
+fn write_four_literals(w: &mut Writer<'_>, ll: &Book<288>, [a, b, c, d]: [u8; 4]) -> Result<()> {
+    let a = ll.code(usize::from(a))?;
+    let b = ll.code(usize::from(b))?;
+    let c = ll.code(usize::from(c))?;
+    let d = ll.code(usize::from(d))?;
+    let ab = u32::from(a.bits) | (u32::from(b.bits) << a.len);
+    let cd = u32::from(c.bits) | (u32::from(d.bits) << c.len);
+    let ab_len = a.len + b.len;
+    w.put_wide(
+        u64::from(ab) | (u64::from(cd) << ab_len),
+        ab_len + c.len + d.len,
+    )
+}
+
 #[inline]
 fn write_run(
     literals: &mut Literals<'_>,
@@ -360,16 +377,44 @@ fn write_run(
 ) -> Result<()> {
     let n = count as usize;
     if literals.mask == 0 {
-        for &literal in literals.contiguous(n)? {
+        let (groups, tail) = literals.contiguous(n)?.as_chunks::<4>();
+        for &group in groups {
+            write_four_literals(w, ll, group)?;
+        }
+        for &literal in tail {
             ll.write(w, usize::from(literal))?;
         }
     } else {
-        for i in 0..n {
-            let byte = literals.byte_at((position as usize).wrapping_add(i))?;
+        let mut pos = position as usize;
+        for _ in 0..n / 4 {
+            let group = [
+                literals.byte_at(pos)?,
+                literals.byte_at(pos.wrapping_add(1))?,
+                literals.byte_at(pos.wrapping_add(2))?,
+                literals.byte_at(pos.wrapping_add(3))?,
+            ];
+            write_four_literals(w, ll, group)?;
+            pos = pos.wrapping_add(4);
+        }
+        for _ in 0..n % 4 {
+            let byte = literals.byte_at(pos)?;
             ll.write(w, usize::from(byte))?;
+            pos = pos.wrapping_add(1);
         }
     }
     Ok(())
+}
+
+// d is distance minus one. Setting bit 1 keeps the extra width at zero
+// for d < 4. Otherwise the top two bits select one of two symbols at
+// this width and the low bits are the payload.
+#[inline]
+fn distance_parts(d: u32) -> (usize, u8, u32) {
+    debug_assert!(d < 32768);
+    let width = 30 - (d | 2).leading_zeros();
+    let slot = 2 * width + (d >> width);
+    let extra = d & ((1 << width) - 1);
+    (slot as usize, width as u8, extra)
 }
 
 #[inline]
@@ -383,9 +428,13 @@ fn write_matches(
 ) -> Result<u64> {
     let mut emit = |distance_minus_one: u32| -> Result<()> {
         let (run, delta, alt) = c.sequences.next()?;
-        // Fuse the last literal with the match. Runs of zero or one skip the
-        // literal loop entirely. A longer run still advances the lane phase.
-        if run > 1 {
+        // Only the last literal is fused with the match. For two literals
+        // write the first directly, avoiding a one-byte run and its loop.
+        if run == 2 {
+            let byte = c.literals.byte_at(produced as usize)?;
+            trees.ll.write(w, usize::from(byte))?;
+            produced += 1;
+        } else if run > 2 {
             write_run(&mut c.literals, w, &trees.ll, run - 1, produced)?;
             produced += u64::from(run - 1);
         }
@@ -407,22 +456,16 @@ fn write_matches(
         if distance_minus_one >= 32768 || u64::from(distance_minus_one) >= produced {
             return Err(invalid("invalid replay distance"));
         }
-        let slot = if distance_minus_one < 4 {
-            distance_minus_one
-        } else {
-            let hi = 31 - distance_minus_one.leading_zeros();
-            2 * hi + ((distance_minus_one >> (hi - 1)) & 1)
-        } as usize;
+        let (slot, extra_width, extra) = distance_parts(distance_minus_one);
         let distance = trees.dd.0[slot];
         if length.width == 0 || distance.len == 0 {
             return Err(invalid("match absent from Huffman tree"));
         }
-        let extra = distance_minus_one + 1 - u32::from(DBASE[slot]);
         let distance_bits = u64::from(distance.bits) | (u64::from(extra) << distance.len);
         let pair = u64::from(length.bits) | (distance_bits << length.width);
         w.put_wide(
             u64::from(literal.bits) | (pair << literal.len),
-            literal.len + length.width + distance.len + DEXTRA[slot],
+            literal.len + length.width + distance.len + extra_width,
         )?;
         produced += u64::from(delta) + 3;
         Ok(())
@@ -518,6 +561,92 @@ pub(crate) fn replay(
         }
         if blocks == Some(0) {
             return w.finish_fragment();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tokens::pack_literals;
+
+    fn literal_layout(bytes: &[u8], start: u8, layout: u8) -> Vec<u8> {
+        if layout == 0 {
+            return bytes.to_vec();
+        }
+        let positions: Vec<_> = (0..bytes.len())
+            .map(|i| (usize::from(start) + i) as u8 & 7)
+            .collect();
+        pack_literals(bytes, &positions, layout)
+    }
+
+    #[test]
+    fn distance_parts_match_all_decode_table_entries() {
+        for (slot, (&base, &width)) in DBASE.iter().zip(&DEXTRA).enumerate() {
+            for extra in 0..1u32 << width {
+                let distance = u32::from(base) + extra;
+                assert_eq!(distance_parts(distance - 1), (slot, width, extra));
+            }
+        }
+    }
+
+    #[test]
+    fn batched_literals_match_scalar_writes_at_every_bit_offset() {
+        // The first quartet needs 60 bits. With four or more preceding
+        // bits it fills or crosses the word boundary. Vary the tail too.
+        let lengths = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 15, 15, 15];
+        let book = Book::<288>::from_lengths(&lengths).unwrap();
+        let input = [13, 14, 15, 16, 0, 4, 9, 12, 16, 15, 14, 13];
+        for n in 0..=input.len() {
+            let bytes = &input[..n];
+            let bits: usize = bytes
+                .iter()
+                .map(|&x| usize::from(lengths[x as usize]))
+                .sum();
+            for offset in 0..8u8 {
+                let prefix = (1 << offset) - 1;
+                let mut expected = vec![0; (bits + usize::from(offset)).div_ceil(8)];
+                let mut scalar = Writer::new(&mut expected);
+                scalar.put(prefix, offset).unwrap();
+                for &byte in bytes {
+                    book.write(&mut scalar, usize::from(byte)).unwrap();
+                }
+                scalar.pad(0).unwrap();
+                scalar.finish().unwrap();
+
+                for layout in 0..=3 {
+                    let packed = literal_layout(bytes, offset, layout);
+                    let mut literals = Literals::new(&packed, layout).unwrap();
+                    let mut out = vec![0; expected.len()];
+                    let mut writer = Writer::new(&mut out);
+                    writer.put(prefix, offset).unwrap();
+                    write_run(
+                        &mut literals,
+                        &mut writer,
+                        &book,
+                        n as u32,
+                        u64::from(offset),
+                    )
+                    .unwrap();
+                    writer.pad(0).unwrap();
+                    writer.finish().unwrap();
+                    assert!(literals.empty(), "n={n}, offset={offset}, layout={layout}");
+                    assert_eq!(out, expected, "n={n}, offset={offset}, layout={layout}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn batched_literals_reject_missing_symbols_and_truncated_lanes() {
+        let book = Book::<288>::from_lengths(&[1, 1]).unwrap();
+        for layout in 0..=3 {
+            for input in [&[0, 1, 0, 2][..], &[0, 1, 0][..]] {
+                let packed = literal_layout(input, 7, layout);
+                let mut literals = Literals::new(&packed, layout).unwrap();
+                let mut out = [0; 8];
+                assert!(write_run(&mut literals, &mut Writer::new(&mut out), &book, 4, 7).is_err());
+            }
         }
     }
 }

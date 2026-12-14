@@ -2,35 +2,39 @@
 
 <!-- android-summary-start -->
 
-StorePack APK 是面向 Android 应用商店全量分发的无损压缩库。服务端利用 APK 内已有的 DEFLATE 结构缩小下载包。客户端支持**边下载边还原、多线程解码和顺序流式写入**，可直接写入文件或 Android 安装会话。还原后的 APK 与原签名文件逐字节一致。
+StorePack APK 是面向 Android 应用商店全量分发的无损压缩库。服务端利用 APK 中已有的 DEFLATE 结构缩小下载包。客户端支持**边下载边还原、多线程解码和顺序流式写入**，可直接写入文件或 Android 安装会话。还原的 APK 与原签名文件逐字节一致。
 
-在抖音、微信、支付宝、淘宝等 **100 款主流 Android 应用**上，StorePack 0.6.0 的总下载量比原始 APK 小 **14.58%**，比直接 Zstd 19 再小 **8.55%**。按每 100 MiB 原包折算，真机冷读还原比直接 Zstd 多用 **110 ms**。
+在抖音、微信、支付宝、淘宝等 **100 款主流 Android 应用**上，StorePack 0.7.0 的下载总量比直接 Zstd 19 少 **8.55%**。每 100 MiB 原包的冷读还原中，REDMI K80 Ultra（高端机样本）多用 **112 ms**，一加 6T（低端机样本）多用 **239 ms**。
 
 <!-- android-summary-end -->
 
-[命令行工具](#快速开始) · [分发收益估算](#分发收益估算) · [真机基准](#真机基准) · [算法与文件格式](#算法与文件格式) · [验证用例](#验证用例) · [商店接入](#商店接入)
+[命令行工具](#快速开始) · [分发收益估算](#分发收益估算) · [真机基准](#真机基准) · [算法与文件格式](#算法与文件格式) · [验证用例](#验证用例) · [商店接入](#商店接入) · [更新日志](CHANGELOG.md)
 
 ## 分发收益估算
 
 <!-- android-benefits-start -->
 
-[小米 2025 年报](https://ir.mi.com/system/files-encrypted/nasdaq_kms/assets/2026/04/28/5-29-08/Xiaomi%202025%20AR_EN.pdf#page=14)披露全球智能手机出货量为 **1.652 亿台**。假设每台新机首次安装 30 款应用，每款完整 APK 平均 100 MiB，全年共 **49.56 亿次下载**。按 [100 款应用的实测比例](#真机基准)估算，以下收益仅计新增设备，未计存量设备的新装、重装和升级。
+**已使用 Zstd 的商店**每分发 100 MiB 原包，下载量从 93.41 MiB 降至 85.42 MiB，少传 **7.99 MiB**。
 
-| 现有分发方案 | 每次下载少传 | 每台新机少传 | 全年少传 | 按流量计费年省 | 按峰值带宽计费年省 |
+[小米 2025 年报](https://ir.mi.com/system/files-encrypted/nasdaq_kms/assets/2026/04/28/5-29-08/Xiaomi%202025%20AR_EN.pdf#page=14)披露全球智能手机出货量为 1.652 亿台。以此为规模参考，假设每台新机安装 30 款应用，平均原包为 100 MiB，全年共 49.56 亿次全量下载。按样本的总节省率估算，每台新机少传 239.7 MiB，全年少传 **36.88 PiB**。只计新增设备，未计存量设备的新装、重装和升级。
+
+| CDN 计费方式 | 假设 | 年节省估算 |
+| --- | --- | ---: |
+| 按流量 | 0.11 元/GiB | **425 万元** |
+| 按峰值带宽 | 0.48 元/(Mbps·天)，峰值降幅为平均降幅的 2 倍 | **369 万元** |
+
+两种计费方式独立估算，不能相加。实际收益取决于应用构成、商店覆盖率和计费合同。
+
+### 下载与还原用时
+
+以 100 MiB 原包为例，按固定网速先下载再还原，取各设备冷读实测值。估算不含系统安装和首次启动。边下载边还原时，网络传输与解码可以重叠。
+
+| 设备 | 网速 | 直接 Zstd 19 | StorePack | 净省时间 | 缩短比例 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 原始 APK 直发 | 14.58 MiB | 437.3 MiB | 67.29 PiB | **776 万元** | **673 万元** |
-| 直接 Zstd 压缩 | 7.99 MiB | 239.7 MiB | 36.88 PiB | **425 万元** | **369 万元** |
-
-两种计费方式独立估算。流量单价假设为 0.11 元/GiB，带宽单价为 0.48 元/(Mbps·天)，按 365 天计算。带宽模型假设计费高峰时的带宽降幅为平均降幅的 2 倍。
-
-**下载到可安装的时间。** 按先下载、再还原 100 MiB 原包估算。直接 Zstd 需下载 93.41 MiB，StorePack 需下载 85.42 MiB。还原耗时取真机冷读实测值。
-
-| 有效下载速度 | StorePack 下载并还原 | 比原始 APK 直发缩短 | 比直接 Zstd 缩短 |
-| --- | ---: | ---: | ---: |
-| 5 MiB/s | 17.35 秒 | **2.65 秒（13.26%）** | **1.49 秒（7.90%）** |
-| 10 MiB/s | 8.81 秒 | **1.19 秒（11.94%）** | **0.69 秒（7.26%）** |
-
-边下载边还原时，网络和解码可以重叠。表中未计系统安装与首次启动。
+| REDMI K80 Ultra | 5 MiB/s | 18.83 秒 | 17.35 秒 | **1.49 秒** | **7.89%** |
+| REDMI K80 Ultra | 10 MiB/s | 9.49 秒 | 8.80 秒 | **0.69 秒** | **7.24%** |
+| 一加 6T | 5 MiB/s | 19.06 秒 | 17.70 秒 | **1.36 秒** | **7.13%** |
+| 一加 6T | 10 MiB/s | 9.72 秒 | 9.16 秒 | **0.56 秒** | **5.76%** |
 
 <!-- android-benefits-end -->
 
@@ -40,51 +44,46 @@ StorePack APK 是面向 Android 应用商店全量分发的无损压缩库。服
 
 <!-- android-benchmark-start -->
 
-每款下载一次，StorePack 合计比直接 Zstd 少传 **1,292.55 MiB**。100 款应用的下载包均更小，单款节省率中位数为 **8.41%**。
+我们在**一台高端机和一台低端机**上完成了同一批 100 款应用的交错测试。每款下载一次，直接 Zstd 共 14.756 GiB，StorePack 共 13.494 GiB，少传 **1,292.55 MiB**。StorePack 在 100 款应用上缩小了下载包，单款节省率中位数为 **8.41%**。
 
-**按每 100 MiB 原包折算**
+| 设备档位 | 机型 | 处理器 | 系统 | 逐应用结果 |
+| --- | --- | --- | --- | --- |
+| 高端机 | REDMI K80 Ultra | MT6991 | Android 17 | [100 款明细](benchmarks/android/redmi.md) |
+| 低端机 | 一加 6T | 骁龙 845 | Android 10 | [100 款明细](benchmarks/android/oneplus.md) |
 
-| 方案 | 下载量 | 冷读还原 | 热读还原 |
-| --- | ---: | ---: | ---: |
-| 原始 APK | 100.00 MiB | 无需还原 | 无需还原 |
-| 直接 Zstd 19 | 93.41 MiB | 153.20 ms | 107.00 ms |
-| StorePack 0.6.0 + Zstd 19 | 85.42 MiB | 263.35 ms | 249.52 ms |
+档位按本次设备的实测处理能力划分。一加 6T 作为低端性能样本，结果仅代表这两台设备。
 
-**逐应用统计，取 100 款的中位数**
+### 流式还原耗时
 
-| 缓存 | Zstd 还原 | StorePack 还原 | 逐应用差值 | Zstd 峰值 RSS | StorePack 峰值 RSS |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 冷读 | 221.28 ms | 375.27 ms | +144.89 ms | 10.69 MiB | 35.58 MiB |
-| 热读 | 154.50 ms | 356.79 ms | +197.07 ms | 10.80 MiB | 36.16 MiB |
+单位为 ms，按每 100 MiB 原 APK 折算。先取每款应用 6 次正式测量的中位数，再将耗时相加并按原包总量换算。
 
-在 REDMI K80 Ultra（Android 17）上，直接 Zstd 用单帧单线程解码，StorePack 用 4 个工作线程和 40 MiB 共享缓冲。两种方案在冷、热缓存下交错测试，每款各测 6 次，取中位数。计时包含本地顺序读写，截止到写完 APK，不含网络、刷盘、比对和系统安装。2,800 次还原（含预热）均逐字节一致。
+| 设备 | 缓存 | 直接 Zstd 19 | StorePack 0.7.0 | 额外耗时 |
+| --- | --- | ---: | ---: | ---: |
+| REDMI K80 Ultra | 冷读 | 149.48 | 261.35 | +111.86 |
+| REDMI K80 Ultra | 热读 | 106.43 | 244.62 | +138.19 |
+| 一加 6T | 冷读 | 379.36 | 618.34 | +238.97 |
+| 一加 6T | 热读 | 220.88 | 474.64 | +253.76 |
 
-每 100 MiB 耗时按总原包大小折算。逐应用差值先在同一应用内相减，再取中位数。
+### 进程峰值 RSS
 
-[微软 preflate-rs](https://github.com/microsoft/preflate-rs) 对 DEFLATE 流进行完整解码，实测还原耗时明显较高，因此仅保留原 20 款的代表性测试，未扩展至 100 款。
+单位为 MiB。典型值先取每款应用 6 次进程峰值的中位数，再取所有应用的中位数。最高值取全部正式测量中的最大值。
 
-<details>
-<summary>三方对照 · 15 款共同通过逐字节校验的应用</summary>
+| 设备 | 缓存 | Zstd 典型值 | StorePack 典型值 | Zstd 最高值 | StorePack 最高值 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| REDMI K80 Ultra | 冷读 | 10.68 | 35.49 | 11.05 | 41.29 |
+| REDMI K80 Ultra | 热读 | 10.79 | 36.09 | 11.08 | 41.04 |
+| 一加 6T | 冷读 | 11.16 | 27.99 | 11.35 | 36.37 |
+| 一加 6T | 热读 | 11.16 | 28.61 | 11.32 | 37.04 |
 
-按每 100 MiB 原包折算。preflate-rs 0.8.0 取原有单次冷读数据，另两项取本轮六次冷读中位数。
-
-| 方案 | 下载量 | 较 Zstd 少传 | 冷读还原 |
-| --- | ---: | ---: | ---: |
-| 直接 Zstd 19 | 92.43 MiB | 基准 | **0.153 秒** |
-| StorePack 0.6.0 | **84.47 MiB** | **8.61%** | 0.276 秒 |
-| preflate-rs + Zstd 19 | 88.79 MiB | 3.94% | 2.368 秒 |
-
-[preflate-rs 实测记录](benchmarks/android/preflate-once.json)
-
-</details>
+直接 Zstd 使用单帧单线程解码。StorePack 使用 4 个工作线程和 40 MiB 在途缓冲预算。两种方案在手机本地交错运行，从打开文件计时到按顺序写完最后一个 APK 字节。不含网络、缓存准备、强制刷盘、校验及安装。差值均用未取整数据计算。两台设备共计 **4,800 次正式计时**，加上预热共 **5,600 次还原**，输出均与原签名 APK 逐字节一致。
 
 <!-- android-benchmark-end -->
 
-[100 款逐应用结果](benchmarks/android/v6/results.md) · [测量方法与原始数据](benchmarks/android/README.md) · [下载 CSV](benchmarks/android/v6/results.csv)
+[逐应用下载量](benchmarks/android/sizes.md) · [双机测量方法](benchmarks/android/README.md) · [汇总 CSV](benchmarks/android/results.csv) · [逐轮数据 CSV](benchmarks/android/trials.csv)
 
 ## 快速开始
 
-在仓库根目录构建 **0.6.0**，用一个已有的签名 APK 完成打包、还原和逐字节检查。
+从 [GitHub Releases](https://github.com/zzjzzj1/storepack-apk/releases/latest) 下载对应平台的 CLI，或在仓库根目录执行以下命令，从源码构建并验证一个签名 APK。
 
 ```sh
 cargo build --release --locked --bin storepack-apk
@@ -95,7 +94,7 @@ tool=./target/release/storepack-apk
 cmp app.apk restored.apk
 ```
 
-[GitHub Releases](https://github.com/zzjzzj1/storepack-apk/releases) 提供各平台的独立 CLI 和 `SHA256SUMS`。解包后可直接运行 `./storepack-apk --help`，无需另装 Zstd。
+发布页提供各平台的独立 CLI 和 `SHA256SUMS`。解包后可直接运行 `./storepack-apk --help`，无需另装 Zstd。
 
 | 运行环境 | 归档文件名后缀 |
 | --- | --- |
@@ -130,7 +129,7 @@ storepack-apk --help
 
 | 参数 | 命令 | 默认值 | 含义 |
 | --- | --- | ---: | --- |
-| `--level` | pack | 19 | 每个候选帧的 Zstd 压缩等级。服务端可以用更多 CPU 时间换取较小包体 |
+| `--level` | pack | 19 | 每个候选帧的 Zstd 压缩等级。较高级别通常需要更长的打包时间 |
 | `--chunk-stored` | pack | true | 对大于 8 MiB 的 ZIP STORED 条目，按原字节顺序每 32 MiB 压成一个独立 Zstd 帧。设为 `false` 时，每个大条目使用一个连续帧 |
 | `--threads` | pack / restore | 自动 / 4 | 省略或传 0 时，服务端由 Rayon 选择线程数，客户端使用 4 个工作线程。正整数显式指定线程数 |
 | `--buffer-mib` | restore | 40 | v4/v5 每次还原中所有在途分包共享的 I/O 缓冲预算，单位 MiB。本地文件还原会按剩余预算和 Zstd 窗口限制并发 |
@@ -243,9 +242,9 @@ cost[i] = min(cost[i−1] + 13 + frame_bytes(single[i]),
              | 记录 | 原样字节 | 块头 | 连续数/标签 | 长度/旁列 | 距离 | 字面量
 ```
 
-所有多字节整数采用小端。每包一个带内容长度和校验和的 Zstd 帧。模式 0 表示原字节，64–67 表示四种纯字节重排，分列模式按 `1 + distance_mode + 4 × sequence_mode + 16 × literal_bits` 编号。这些常规包最多还原 8 MiB APK，解帧后的列数据最多 16 MiB。模式 68 只携带一个大 STORED 条目或其连续切片，输出和压缩长度均为 64 位。只有出现模式 68 才写 v5，其余 APK 继续写 v4。客户端兼容 v1–v5。[分包格式](src/packet.rs) · [STORED 解帧](src/stored.rs) · [兼容解码](src/global.rs)
+所有多字节整数采用小端。每包一个带内容长度和校验和的 Zstd 帧。模式 0 表示原字节，64–67 表示四种纯字节重排，分列模式按 `1 + distance_mode + 4 × sequence_mode + 16 × literal_bits` 编号。这些常规包最多还原 8 MiB APK，解帧后的列数据最多 16 MiB。模式 68 只携带一个大 STORED 条目或其连续切片，输出和压缩长度均为 64 位。只有出现模式 68 才写 v5，其余 APK 继续写 v4。客户端可读取 v1–v5 格式。[分包格式](src/packet.rs) · [STORED 解帧](src/stored.rs) · [兼容解码](src/global.rs)
 
-### 0.6.0 如何加速还原
+### 客户端如何加速还原
 
 以 `'B' M(3,4)` 为例，客户端把字面量 `B` 和随后的匹配合并写入。即使用最长的合法编码，所有字段也能放进一个 64 位整数。
 
@@ -255,11 +254,14 @@ cost[i] = min(cost[i−1] + 13 + frame_bytes(single[i]),
 
 run = 0    只写匹配
 run = 1    合写最后一个字面量和匹配
-run > 1    先写前 run−1 个字面量，再合写最后一个和匹配
+run = 2    直接写第一个字面量，再合写第二个和匹配
+run > 2    批量写前 run−1 个字面量，再合写最后一个和匹配
 ```
 
+例如 `A B C D E M(3,4)`，先独立拼出 `AB` 和 `CD`，合并为 `ABCD` 一次写入，再把 `E` 和匹配一起写入。四个字面量最多占 60 位。原序和分列布局都按这个顺序写回，不足四个的部分逐个处理。
+
 - **少读旁列。** 连续数与长度都能装进标签时直接取值。使用分列距离时，一次读取 8 个标签，按最高位的前缀和定位各自的低字节。剩下不足 8 个的距离逐个读取。[字段还原](src/tokens.rs)
-- **少算重复的编码。** 固定树复用长度表。动态树在块内匹配数达到 257 时预计算长度码和附加位，小块按需计算。长度 258 的两种写法仍分开处理。[匹配回放](src/deflate.rs)
+- **少算重复的编码。** 固定树复用长度表。动态树在块内匹配数达到 257 时预计算长度码和附加位，小块按需计算。长度 258 的两种写法仍分开处理。对已校验的距离，用前导零计数、移位和掩码计算距离符号和附加位，再从当前块的 Huffman 表取码字。[匹配回放](src/deflate.rs)
 - **减少写位次数。** 合写时只提交完整字节。输出区间剩余空间足够时一次写 8 字节，未满一字节的位留在累加器中。到达片段尾部时只写有效字节。[位写入器](src/bytes.rs)
 
 ### 客户端如何并行和流式还原
@@ -297,11 +299,11 @@ sequenceDiagram
 
 | 用例 | 检查内容 |
 | --- | --- |
-| [100 款签名 APK](benchmarks/android/v6/cases.csv) | 用普通文件和管道分别还原，逐字节比对原 APK |
+| [100 款签名 APK](benchmarks/android/cases.csv) | 用普通文件和管道分别还原，逐字节比对原 APK |
 | [74 个公开 DEFLATE 正例](tests/deflate/README.md) | 每条码流验证 36 种列布局，逐字节对照压缩数据，包括填充位 |
-| [真机结果复算](benchmarks/android/README.md) | 检查轮次、缓存和比对记录，从调度片段复算 CPU 指标 |
+| [真机结果复算](benchmarks/android/README.md) | 检查双机轮次、缓存驻留页和比对记录，复算还原耗时及峰值 RSS |
 
-[应用验证程序](benchmarks/android/v6/verify_apps.py) · [DEFLATE 验证程序](tests/deflate/verify.py) · [基准报告生成器](benchmarks/android/report.py)
+[应用验证程序](benchmarks/android/verify_apps.py) · [DEFLATE 验证程序](tests/deflate/verify.py) · [基准报告生成器](benchmarks/android/report.py)
 
 ## 商店接入
 
@@ -372,7 +374,7 @@ int restore_local(int input_fd, int output_fd, uint64_t apk_limit, uint64_t *wri
 }
 ```
 
-读写回调都在调用线程执行。读回调返回 0 表示 EOF，负值表示 I/O 失败。返回状态为 0 时 `written` 才有效，流中途失败时应丢弃已写前缀。共享库沿用 `libapk_replay` 和 `apk_replay_*` ABI，Android 可通过 NDK/JNI 桥接。release 归档分发 CLI，共享库可从同一标签构建。[C 头文件](include/apk_replay.h) · [完整的 C 流式调用示例](examples/stream_benchmark.c)
+读写回调都在调用线程执行。读回调返回 0 表示 EOF，负值表示 I/O 失败。返回状态为 0 时 `written` 才有效，流中途失败时应丢弃已写前缀。共享库名为 `libapk_replay`，导出 `apk_replay_*` 接口，Android 可通过 NDK/JNI 桥接。发布归档提供 CLI，共享库可从同一标签构建。[C 头文件](include/apk_replay.h) · [完整的 C 流式调用示例](examples/stream_benchmark.c)
 
 ## 从源码构建
 

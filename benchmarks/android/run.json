@@ -1,0 +1,33 @@
+{
+  "storepack": "0.7.0",
+  "zstd": "1.5.7",
+  "level": 19,
+  "workers": 4,
+  "budget_mib": 40,
+  "rounds": 6,
+  "warmup": 1,
+  "devices": {
+    "redmi": {
+      "name": "REDMI K80 Ultra",
+      "model": "25060RK16C",
+      "android": "17",
+      "soc": "MT6991",
+      "tier": "高端机"
+    },
+    "oneplus": {
+      "name": "一加 6T",
+      "model": "ONEPLUS A6010",
+      "android": "10",
+      "soc": "SDM845",
+      "tier": "低端机"
+    }
+  },
+  "date": "2026-12-14",
+  "api": "apk_replay_restore_stream",
+  "abi": "arm64-v8a",
+  "page_size": 4096,
+  "bench_sha256": "16cb8d5f8940eef1a16b3b0e1348b6886d30da7b7bfa8be163af13482d837a3a",
+  "case_manifest_sha256": "b0f1cf9785072a9cba886c63076b161b53cbfe66693d3008af8179df58cb043d",
+  "client_sha256": "d211c08e55bd58532d7cb6efb8b91e020b28f26ddb253a29d59a2d2d65dc1a67",
+  "trials_sha256": "a90ca1be168af45781b10521fe6723398e7c0805faec5817eece1f64b13507d8"
+}

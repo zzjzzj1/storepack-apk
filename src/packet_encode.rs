@@ -539,6 +539,20 @@ mod tests {
     }
 
     #[test]
+    fn two_literal_runs_and_quartets_replay_in_every_layout() {
+        // Fixed codes: AB (5,2) CD (3,2) EFGHI (3,2) JKLMN. The second
+        // two-literal run wraps from lane 7 to 0. Exercise a quartet both
+        // before a match and in the block tail, with nonzero final padding.
+        let raw = [
+            0x73, 0x74, 0x02, 0x43, 0x67, 0x17, 0x20, 0x74, 0x75, 0x73, 0xf7, 0xf0, 0x04, 0x42,
+            0x2f, 0x6f, 0x1f, 0x5f, 0x3f, 0xc0,
+        ];
+        let parts = deflate::fragments(&raw, 25, usize::MAX).unwrap();
+        assert_eq!(parts[0].columns.runs, [2, 2, 5]);
+        check_representations(&raw, parts);
+    }
+
+    #[test]
     fn dynamic_length_table_boundary_preserves_every_column_layout() {
         // A single dynamic block. Each sequence emits 'A', then a match of
         // length 3 and distance 1. Two sequences fit in one 0x33 byte.

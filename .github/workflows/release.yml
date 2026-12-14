@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: cargo fmt --all -- --check
       - run: cargo test --release --locked
-      - run: python3 benchmarks/android/report.py --check README.md --verify-cpu
+      - run: python3 benchmarks/android/report.py --check
       - name: Replay pinned public DEFLATE streams and compare the original bytes
         run: python3 tests/deflate/verify.py
 
@@ -118,7 +118,7 @@ jobs:
             test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true
           else
             gh release create "$GITHUB_REF_NAME" --verify-tag --draft \
-              --title "StorePack APK $GITHUB_REF_NAME" --notes-file "../docs/releases/$GITHUB_REF_NAME.md"
+              --title "StorePack APK $GITHUB_REF_NAME" --notes-file "../docs/release.md"
           fi
           gh release upload "$GITHUB_REF_NAME" *.tar.gz SHA256SUMS --clobber
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest

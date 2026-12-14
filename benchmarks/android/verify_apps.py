@@ -74,7 +74,7 @@ def verify(case, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("data", type=Path, help="Directory containing <package>/base.apk and store.apkr")
-    parser.add_argument("--binary", type=Path, default=HERE.parents[2] / "target/release/storepack-apk")
+    parser.add_argument("--binary", type=Path, default=HERE.parents[1] / "target/release/storepack-apk")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--package", action="append", help="Restrict to a package name, repeatable")
     parser.add_argument("--repack", action="store_true", help="Generate and check a new level 19 APKR")
