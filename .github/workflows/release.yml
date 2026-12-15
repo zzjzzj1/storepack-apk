@@ -3,7 +3,7 @@ name: Test and release
 on:
   push:
     branches: [main]
-    tags: ['v*']
+    tags: ['v*', 'android-sdk-v*']
   pull_request:
 
 permissions:
@@ -19,7 +19,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: cargo fmt --all -- --check
-      - run: cargo test --release --locked
+      - run: cargo test --release --locked --features android-sdk
+      - run: python3 android/test.py
       - run: python3 benchmarks/android/report.py --check
       - name: Replay pinned public DEFLATE streams and compare the original bytes
         run: python3 tests/deflate/verify.py
@@ -122,3 +123,52 @@ jobs:
           fi
           gh release upload "$GITHUB_REF_NAME" *.tar.gz SHA256SUMS --clobber
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+
+  publish-android-sdk:
+    if: startsWith(github.ref, 'refs/tags/android-sdk-v')
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify the SDK tag and the AAR used by the demo
+        run: |
+          version=$(<android/demo/libs/storepack.version)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$GITHUB_REF_NAME" = "android-sdk-v$version"
+          crate_version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          test "$version" = "$crate_version"
+          aar="storepack-android-$version.aar"
+          grep -Fq "releases/download/v$version/$aar" docs/release.md
+          cd android/demo/libs
+          unzip -tq "$aar"
+          for file in classes.jar proguard.txt jni/{armeabi-v7a,arm64-v8a}/libstorepack_jni.so; do
+            unzip -Z1 "$aar" | grep -Fx "$file"
+          done
+          sha256sum "$aar" > "$aar.sha256"
+      - name: Attach the tested AAR to the matching CLI release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(<android/demo/libs/storepack.version)
+          tag="v$version"
+          aar="storepack-android-$version.aar"
+          test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = false
+          gh release view "$tag" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/assets"
+          for file in "$aar" "$aar.sha256"; do
+            if ! grep -Fxq "$file" "$RUNNER_TEMP/assets"; then
+              gh release upload "$tag" "android/demo/libs/$file"
+            fi
+            gh release download "$tag" --pattern "$file" --dir "$RUNNER_TEMP"
+            cmp "android/demo/libs/$file" "$RUNNER_TEMP/$file"
+          done
+          # Keep any release notes edited independently of the CLI tag.
+          current=$(gh release view "$tag" --json body --jq .body)
+          original=$(git show "$tag:docs/release.md")
+          if [[ "$current" == "$original" && "$current" != "$(cat docs/release.md)" ]]; then
+            gh release edit "$tag" --notes-file docs/release.md
+          fi

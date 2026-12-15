@@ -1,5 +1,11 @@
 # 更新日志
 
+## [Android SDK 0.7.0](https://github.com/zzjzzj1/storepack-apk/tree/android-sdk-v0.7.0/android) · 2026-12-15
+
+- Android AAR 支持 `armeabi-v7a` 和 `arm64-v8a`，最低 Android 7.0。可配置工作线程数、分包缓冲预算和 APK 输出上限。
+- `restoreFile` 还原到本地文件，`restore` 可将下载流直接写入安装会话。
+- 提供可独立构建的 Android Demo，支持与 zstd-jni 交错测试并逐字节比对结果。
+
 ## [0.7.0](https://github.com/zzjzzj1/storepack-apk/releases/tag/v0.7.0) · 2026-12-14
 
 - 客户端直接处理匹配前恰有两个字面量的情况。连续字面量按四个一组拼接 Huffman 码，未满一组的部分逐个写回。

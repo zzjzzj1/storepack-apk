@@ -5,6 +5,9 @@ use std::{
     slice,
 };
 
+#[cfg(all(unix, feature = "android-sdk"))]
+mod android;
+
 fn ffi_result(f: impl FnOnce() -> std::io::Result<()>) -> i32 {
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(Ok(())) => 0,

@@ -8,7 +8,7 @@ StorePack APK 是面向 Android 应用商店全量分发的无损压缩库。服
 
 <!-- android-summary-end -->
 
-[命令行工具](#快速开始) · [分发收益估算](#分发收益估算) · [真机基准](#真机基准) · [算法与文件格式](#算法与文件格式) · [验证用例](#验证用例) · [商店接入](#商店接入) · [更新日志](CHANGELOG.md)
+[Android SDK](android/README.md) · [Demo](android/demo/) · [命令行工具](#快速开始) · [分发收益估算](#分发收益估算) · [真机基准](#真机基准) · [算法与文件格式](#算法与文件格式) · [验证用例](#验证用例) · [商店接入](#商店接入) · [更新日志](CHANGELOG.md)
 
 ## 分发收益估算
 
@@ -83,7 +83,9 @@ StorePack APK 是面向 Android 应用商店全量分发的无损压缩库。服
 
 ## 快速开始
 
-从 [GitHub Releases](https://github.com/zzjzzj1/storepack-apk/releases/latest) 下载对应平台的 CLI，或在仓库根目录执行以下命令，从源码构建并验证一个签名 APK。
+**Android 客户端**可直接下载 [StorePack Android 0.7.0 AAR](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.7.0/storepack-android-0.7.0.aar)，按 [接入文档](android/README.md) 还原到文件或安装会话。[Demo](android/demo/) 支持与 zstd-jni 在同一设备上交错测试。
+
+**服务端**从 [GitHub Releases](https://github.com/zzjzzj1/storepack-apk/releases/latest) 下载对应平台的 CLI，或在仓库根目录执行以下命令，从源码构建并验证一个签名 APK。
 
 ```sh
 cargo build --release --locked --bin storepack-apk
@@ -103,7 +105,7 @@ cmp app.apk restored.apk
 | macOS 11 及以上，Apple 芯片和 Intel 通用 | `macos-universal.tar.gz` |
 | Android 7.0 及以上，arm64-v8a，16 KiB ELF 段对齐 | `android-arm64-v8a.tar.gz` |
 
-### 在 Android 手机上运行
+### 在手机上验证 CLI 输出
 
 准备好 `app.apkr` 和 Android 版 CLI。以下命令在手机上完成还原，并把结果取回电脑比对。
 
@@ -266,7 +268,7 @@ run > 2    批量写前 run−1 个字面量，再合写最后一个和匹配
 
 ### 客户端如何并行和流式还原
 
-`restore_stream` 同步还原首包，随后由工作线程并行解码，调用线程按 APK 顺序写出。每帧解完就释放临时缓冲，等待写出的帧只占用输出缓冲。只要预算和并发名额允许，就能继续读入下一帧。遇到大 STORED 帧时，先按序提交已读的分包，再用两个 128 KiB 缓冲区逐块读写。[顺序流调度](src/packet.rs)
+AAR 的 `restore(input, output)` 同步还原首包，随后由工作线程并行解码，调用线程按 APK 顺序写出。每帧解完就释放临时缓冲，等待写出的帧只占用输出缓冲。只要预算和并发名额允许，就能继续读入下一帧。遇到大 STORED 帧时，先按序提交已读的分包，再用两个 128 KiB 缓冲区逐块读写。[顺序流调度](src/packet.rs)
 
 ```mermaid
 sequenceDiagram
@@ -284,7 +286,7 @@ sequenceDiagram
     IO->>Out: 写包 2，释放输出预算
 ```
 
-`restore_file` 处理本地 v5 文件时，工作线程直接读写各自的 APK 区间，帧可以乱序完成。大 STORED 帧按 Zstd 窗口和 I/O 缓冲预留内存，超过预算时单独运行。[本地文件调度](src/file_restore.rs)
+AAR 的 `restoreFile(source, target)` 处理本地 v5 文件时，工作线程直接读写各自的 APK 区间，帧可以乱序完成。大 STORED 帧按 Zstd 窗口和 I/O 缓冲预留内存，超过预算时单独运行。[本地文件调度](src/file_restore.rs)
 
 ```text
 原字节包预留   = 压缩帧长 + APK 输出长
@@ -307,95 +309,45 @@ sequenceDiagram
 
 ## 商店接入
 
-服务端在 APK 完成签名后生成 `.apkr` 并发布到 CDN。客户端根据分发元数据选择兼容解码器，以预期 APK 大小设置输出上限，将输出交给暂存文件或安装会话。成功返回后再提交安装，由 Android 或商店原有流程验证 APK 签名。Zstd 帧校验用于检测传输损坏。应用商店接入、性能评估及集成支持可联系项目维护者，**微信 `zzj20010412zzh`**。[Android APK 签名说明](https://source.android.com/docs/security/features/apksigning/v2)
+服务端在 APK 完成签名后生成 `.apkr` 并发布到 CDN。Android 客户端通过 StorePack AAR 还原到文件或安装会话，用分发清单中的原 APK 大小设置输出上限。成功返回后再提交安装，由 Android 或商店原有流程验证 APK 签名。Zstd 帧校验用于检测传输损坏。应用商店接入、性能评估及集成支持可联系项目维护者，**微信 `zzj20010412zzh`**。[Android APK 签名说明](https://source.android.com/docs/security/features/apksigning/v2)
 
-### Rust
+### Android 客户端接入 AAR
 
-```toml
-[dependencies]
-# 使用本版本源码，路径按应用项目的位置设置
-apk_replay = { package = "storepack-apk", path = "../storepack-apk" }
-```
+[下载 AAR](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.7.0/storepack-android-0.7.0.aar) 并放入应用模块的 `libs/` 目录，在 Gradle 中添加以下依赖。一个 AAR 覆盖 Android 7.0 及以上的 `armeabi-v7a` 和 `arm64-v8a`，已内置 Zstd 解码器。
 
-```rust
-use apk_replay::Codec;
-use std::io::{self, Read, Write};
-
-fn restore_from_download(
-    codec: &Codec, download: impl Read, install: impl Write, expected_bytes: usize,
-) -> io::Result<usize> {
-    let written = codec.restore_stream(download, install, expected_bytes)?;
-    if written != expected_bytes {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "APK size mismatch"));
-    }
-    Ok(written)
-}
-
-// 为多次下载复用同一线程池
-fn download_codec() -> io::Result<Codec> {
-    Codec::new(0)
+```kotlin
+dependencies {
+    implementation(files("libs/storepack-android-0.7.0.aar"))
 }
 ```
 
-`Codec::pack` 使用默认分帧策略。服务端用 `Codec::for_packing(0)` 自动选择编码线程数，可显式传入 `PackOptions`。手机客户端可根据输入来源选择顺序流或本地文件接口。全量内存接口 `restore` 和 `restore_into` 适合调用方已经持有完整缓冲区的情况。[Rust 公共接口](src/lib.rs)
+```java
+import io.github.zzjzzj1.storepack.StorePack;
+import java.io.IOException;
 
-```rust
-use apk_replay::{Codec, PackOptions};
-use std::{fs::File, io};
+StorePack sdk = new StorePack.Builder().setMaxApkBytes(expectedApkBytes).build();
 
-fn pack_for_size(codec: &Codec, apk: &[u8]) -> io::Result<Vec<u8>> {
-    let options = PackOptions { level: 22, chunk_stored: false };
-    let (wire, _) = codec.pack_with_options(apk, options)?;
-    Ok(wire)
-}
-
-#[cfg(unix)]
-fn restore_local(codec: &Codec, download: &File, empty_output: &File, limit: usize)
-    -> io::Result<usize> {
-    codec.restore_file(download, empty_output, limit)
+// 在工作线程上按安装方式选择输出
+long written = useLocalApk
+        ? sdk.restoreFile(apkrFile, targetApk)
+        : sdk.restore(apkrInputStream, sessionOutputStream);
+if (written != expectedApkBytes) {
+    throw new IOException("Unexpected APK size");
 }
 ```
 
-### C / JNI
-
-```c
-#include "apk_replay.h"
-
-int restore_download(apk_replay_read_fn read_fn, void *source,
-                     apk_replay_write_fn write_fn, void *sink,
-                     uint64_t apk_limit, uint64_t *written) {
-    return apk_replay_restore_stream(read_fn, source, write_fn, sink,
-                                     apk_limit, 0, 0, written);
-}
-
-// 已下载到磁盘，两端为可定位的普通文件，输出文件为空且可写
-int restore_local(int input_fd, int output_fd, uint64_t apk_limit, uint64_t *written) {
-    return apk_replay_restore_fds(input_fd, output_fd, apk_limit, 0, 0, written);
-}
-```
-
-读写回调都在调用线程执行。读回调返回 0 表示 EOF，负值表示 I/O 失败。返回状态为 0 时 `written` 才有效，流中途失败时应丢弃已写前缀。共享库名为 `libapk_replay`，导出 `apk_replay_*` 接口，Android 可通过 NDK/JNI 桥接。发布归档提供 CLI，共享库可从同一标签构建。[C 头文件](include/apk_replay.h) · [完整的 C 流式调用示例](examples/stream_benchmark.c)
+文件接口适合直接消费本地 APK 的安装器。流接口可以从已下载的 APKR 或网络响应顺序写入安装会话。调用方负责关闭流、检查写入长度和提交安装。[配置、失败处理和接入说明](android/README.md) · [Java 安装示例](android/examples/StoreInstall.java)
 
 ## 从源码构建
+
+构建服务端 CLI 需要 Rust 工具链和目标平台的 C 编译器。Android 客户端可直接使用已发布的 AAR。需要自行构建 AAR 时，参见 [SDK 构建与验证](android/README.md#7-构建和验证)。
 
 ```sh
 git clone https://github.com/zzjzzj1/storepack-apk.git
 cd storepack-apk
 cargo test --release --locked
-cargo build --release --locked --bin storepack-apk --lib
+cargo build --release --locked --bin storepack-apk
 python3 scripts/smoke.py --binary target/release/storepack-apk
-```
-
-编译需要 Rust 工具链和目标平台的 C 编译器。发布配置锁定 Rust 版本和 Cargo 依赖，并通过 `zstd-sys` 编译上游 Zstd C 源码。Linux 发行包静态链接 musl，macOS 使用通用二进制，Android 使用 NDK 与系统 Bionic。下面以 Linux 主机交叉构建 Android CLI 和共享库为例。
-
-```sh
-rustup target add aarch64-linux-android
-ndk_bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-export CC_aarch64_linux_android="$ndk_bin/aarch64-linux-android24-clang"
-export AR_aarch64_linux_android="$ndk_bin/llvm-ar"
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
-cargo build --release --locked --target aarch64-linux-android --bin storepack-apk --lib
 ```
 
 使用 MIT 许可证，允许商用。第三方组件遵循各自许可证，二进制发行包附带相应声明。[MIT 许可证](LICENSE) · [第三方声明](THIRD-PARTY.md) · [三端发布流程](.github/workflows/release.yml)

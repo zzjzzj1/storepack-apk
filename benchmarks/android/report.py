@@ -273,7 +273,10 @@ def csv_table(cfg, apps):
 
 
 def release_notes(cfg, apps):
-    url = f"{REPO}/blob/v{VERSION}"
+    aar = f"storepack-android-{VERSION}.aar"
+    has_sdk = (ROOT / "android/demo/libs" / aar).is_file()
+    source_tag = f"android-sdk-v{VERSION}" if has_sdk else f"v{VERSION}"
+    url = f"{REPO}/blob/{source_tag}"
     direct, wire = totals(apps)[1:]
     lines = [
         f"StorePack APK {VERSION} 面向 Android 应用商店的全量分发，支持多线程流式还原、顺序写入和边下载边还原。", "",
@@ -290,6 +293,16 @@ def release_notes(cfg, apps):
         "下载对应平台的 CLI 归档，使用 `SHA256SUMS` 核对文件。解压后运行 `./storepack-apk --help`。"
         "支持 Linux x86-64、Linux ARM64、macOS 通用二进制和 Android arm64-v8a。"
     ]
+    if has_sdk:
+        download = f"{REPO}/releases/download/v{VERSION}/{aar}"
+        sdk = f"{REPO}/tree/{source_tag}/android"
+        lines += [
+            "", "## Android SDK", "",
+            f"[下载 AAR]({download}) · [SHA-256]({download}.sha256) · "
+            f"[接入文档]({sdk}) · [Demo 源码]({sdk}/demo)", "",
+            "Android 7.0 及以上的 `armeabi-v7a` 和 `arm64-v8a` 应用可直接引入同一个 AAR。"
+            "支持多线程文件还原，也可边下载边还原，按序写入安装会话。",
+        ]
     return "\n".join(lines) + "\n"
 
 
