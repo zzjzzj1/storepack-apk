@@ -1,4 +1,4 @@
-"""Validate paired Android measurements and render the current public benchmark."""
+"""Validate interleaved Android SDK measurements and render the current public benchmark."""
 import argparse
 import csv
 import hashlib
@@ -6,7 +6,9 @@ import io
 import json
 import math
 import re
-from collections import Counter, defaultdict
+import zipfile
+from collections import defaultdict
+from itertools import permutations
 from pathlib import Path
 from statistics import median
 
@@ -15,7 +17,7 @@ ROOT = HERE.parents[1]
 MIB = 1 << 20
 REPO = "https://github.com/zzjzzj1/storepack-apk"
 CACHES = {"cold": "冷读", "warm": "热读"}
-METHODS = {"zstd": "zstd_bytes", "storepack": "apkr_bytes"}
+METHODS = {"zstd": "zstd_bytes", "file": "apkr_bytes", "stream": "apkr_bytes"}
 CONFIG = json.loads((HERE / "run.json").read_text(encoding="utf-8"))
 MANIFEST = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
 RELEASE = re.search(r'^version\s*=\s*"([^"]+)"', MANIFEST, re.M).group(1)
@@ -33,84 +35,116 @@ def records(filename, digest):
 
 
 def validate_run(r, app, config):
-    method = r["codec"]
+    method = r["method"]
     n = app[METHODS[method]]
     pages = (n + config["page_size"] - 1) // config["page_size"]
-    threads = 1 if method == "zstd" else config["workers"]
+    workers = 1 if method == "zstd" else config["workers"]
+    budget = 0 if method == "zstd" else config["budget_mib"]
     context = f"{r['device']}/{app['package']}/{r['round']}/{r['cache']}/{method}"
     require(int(r["input_bytes"]) == n and int(r["output_bytes"]) == app["apk_bytes"]
-            and r["byte_compared"] == "True" and int(r["threads"]) == threads, context)
+            and r["byte_compared"] == "True", context)
+    require(int(r["threads"]) == workers and int(r["buffer_mib"]) == budget, context)
     require(int(r["total_pages"]) == pages and
             int(r["resident_pages"]) == (0 if r["cache"] == "cold" else pages), context)
-    require(int(r["thermal_status"]) == 0 and float(r["battery_c"]) < 43, context)
+    require(r["thermal_start"] == r["thermal_end"] == "0"
+            and r["online"] == r["allowed"] == "0-7"
+            and all(0 < float(r[k]) < 42 for k in ("battery_c", "end_battery_c"))
+            and all(0 < int(r[k]) <= 255 and int(r[k]) & 0xf0
+                    for k in ("start_mask", "end_mask")), context)
     elapsed = int(r["boot_end_ns"]) - int(r["boot_start_ns"])
-    require(0 < float(r["first_write_ms"]) <= float(r["restore_ms"]) <= float(r["synced_ms"])
-            and int(r["rss_kib"]) > 0 and 0 < int(r["process_cpu_ns"]) <= 8 * elapsed, context)
-    require(abs(elapsed - 1e6 * float(r["restore_ms"])) <= 30000 + 2 * int(r["max_boundary_read_ns"]),
-            f"Clock mismatch: {context}")
+    require(0 < int(r["restore_ns"]) <= elapsed and int(r["peak_rss_kib"]) > 0
+            and 0 < int(r["process_cpu_ns"]) <= 8 * elapsed, context)
 
 
 def measure(rows, app, config):
-    """Preserve the observed pair order. Exclude only the designated warm-up round."""
+    """Validate the recorded order before computing medians in nanoseconds."""
     name = app["package"]
-    require(len(rows) == 28, name)
-    require(all(int(x["boot_end_ns"]) <= int(y["boot_start_ns"]) for x, y in zip(rows, rows[1:])), name)
     samples = defaultdict(list)
-    first = Counter()
+    orders = defaultdict(list)
+    width = len(METHODS) * len(CACHES)
+    require(len(rows) == config["rounds"] * width, name)
     previous = None
-    for i in range(7):
-        block = rows[i * 4:i * 4 + 4]
-        require({r["round"] for r in block} == {str(i)} and block[0]["cache"] != previous, name)
-        require({block[0]["cache"], block[2]["cache"]} == set(CACHES), name)
+    for index in range(config["rounds"]):
+        block = rows[index * width:(index + 1) * width]
+        require({int(r["round"]) for r in block} == {index + 1}, name)
+        require(block[0]["cache"] != previous, name)
         previous = block[0]["cache"]
-        for pair in (block[:2], block[2:]):
-            cache = pair[0]["cache"]
-            require(pair[1]["cache"] == cache and {r["codec"] for r in pair} == set(METHODS), name)
-            if i:
-                first[cache, pair[0]["codec"]] += 1
-            for r in pair:
+        first, second = block[:len(METHODS)], block[len(METHODS):]
+        require({first[0]["cache"], second[0]["cache"]} == set(CACHES), name)
+        for group in (first, second):
+            cache = group[0]["cache"]
+            require(all(r["cache"] == cache for r in group), name)
+            require([int(r["position"]) for r in group] == [1, 2, 3], name)
+            order = tuple(r["method"] for r in group)
+            require(set(order) == set(METHODS), name)
+            orders[cache].append(order)
+            for r in group:
                 validate_run(r, app, config)
-                if i:
-                    samples[cache, r["codec"]].append(r)
+                samples[cache, r["method"]].append(r)
+        require(orders["cold"][-1] == orders["warm"][-1][::-1], name)
+
     stats = {}
     for cache in CACHES:
+        require(sorted(orders[cache]) == sorted(permutations(METHODS)), name)
         for method in METHODS:
-            keep = samples[cache, method]
-            require(len(keep) == 6 and first[cache, method] == 3, name)
-            # Median of six microsecond values has half-microsecond resolution.
-            times = [round(float(r["restore_ms"]) * 1000) for r in keep]
-            peaks = [int(r["rss_kib"]) for r in keep]
-            stats[cache, method] = (median(times) / 1000, median(peaks), max(peaks))
+            runs = samples[cache, method]
+            require(len(runs) == config["rounds"], name)
+            times = [int(r["restore_ns"]) for r in runs]
+            peaks = [int(r["peak_rss_kib"]) for r in runs]
+            stats[cache, method] = (median(times) / 1_000_000, median(peaks), max(peaks))
     return stats
 
 
 def load():
     cfg = CONFIG
-    for key in ("client_sha256", "bench_sha256", "timing_manifest_sha256"):
-        require(re.fullmatch(r"[0-9a-f]{64}", cfg[key]), f"Missing timing provenance: {key}")
     require(set(cfg["devices"]) == {"redmi", "oneplus"}, "Wrong benchmark devices")
-    sdk = ROOT / "android/demo/libs/storepack.version"
-    require(sdk.read_text().strip() == RELEASE and
-            (sdk.parent / f"storepack-android-{RELEASE}.aar").is_file(), "Wrong Android SDK release")
-    require((cfg["zstd"], cfg["level"], cfg["workers"], cfg["budget_mib"], cfg["rounds"],
-             cfg["warmup"], cfg["page_size"], cfg["api"]) ==
-            ("1.5.7", 19, 4, 40, 6, 1, 4096, "apk_replay_restore_stream"), "Unexpected parameters")
+    require(cfg["methods"] == {"zstd": "ZstdInputStreamNoFinalizer",
+                               "file": "StorePack.restoreFile", "stream": "StorePack.restore"},
+            "Unexpected decoder methods")
+    require((cfg["zstd"], cfg["zstd_jni"], cfg["level"], cfg["workers"], cfg["budget_mib"],
+             cfg["rounds"], cfg["page_size"], cfg["runner"]) ==
+            ("1.5.7", "1.5.7-12", 19, 4, 40, 6, 4096, "app_process64"),
+            "Unexpected benchmark parameters")
+    demo = ROOT / "android/demo"
+    aar = demo / f"libs/storepack-android-{RELEASE}.aar"
+    require((demo / "libs/storepack.version").read_text().strip() == cfg["sdk_version"] == RELEASE,
+            "Wrong Android SDK release")
+    require(hashlib.sha256(aar.read_bytes()).hexdigest() == cfg["storepack_aar_sha256"],
+            "Wrong StorePack AAR")
+    java = demo / "src/main/java/io/github/zzjzzj1/storepack/demo/Benchmark.java"
+    require(hashlib.sha256(java.read_bytes()).hexdigest() == cfg["benchmark_sha256"],
+            "Demo timing code changed")
+    require(all(re.fullmatch(r"[0-9a-f]{64}", h) for h in cfg["device_files_sha256"].values()),
+            "Invalid executable digest")
+    require(hashlib.sha256((HERE / "round.sh").read_bytes()).hexdigest() ==
+            cfg["device_files_sha256"]["round.sh"], "Measurement script changed")
+    with zipfile.ZipFile(aar) as z:
+        lib = "libstorepack_jni.so"
+        require(hashlib.sha256(z.read(f"jni/{cfg['abi']}/{lib}")).hexdigest()
+                == cfg["device_files_sha256"][lib], "Wrong StorePack native library")
+
     apps = records("cases.csv", cfg["case_manifest_sha256"])
     require([int(a["id"]) for a in apps] == list(range(1, 101))
             and len({a["package"] for a in apps}) == len({a["apk_sha256"] for a in apps}) == 100,
             "Expected 100 different APKs")
     for app in apps:
-        require(app["format"] == "ZZJZZH01" and re.fullmatch(r"[0-9a-f]{64}", app["apkr_sha256"]),
-                f"Invalid APKR verification case: {app['package']}")
+        require(app["format"] == "ZZJZZH01" and all(re.fullmatch(r"[0-9a-f]{64}", app[k])
+                for k in ("apk_sha256", "zstd_sha256", "apkr_sha256")), app["package"])
         for field in ("apk_bytes", "apkr_bytes", "zstd_bytes", "payload_bytes", "deflate_bytes"):
             app[field] = int(app[field])
         require(0 <= app["deflate_bytes"] <= app["payload_bytes"] <= app["apk_bytes"]
                 and min(app["apk_bytes"], app["apkr_bytes"], app["zstd_bytes"]) > 0, app["name"])
         app["saving"] = 1 - app["apkr_bytes"] / app["zstd_bytes"]
+
     groups = defaultdict(list)
+    end = defaultdict(int)
     for row in records("trials.csv", cfg["trials_sha256"]):
-        groups[row["device"], row["id"]].append(row)
-    require(len(groups) == 200, "Unexpected devices or APKs")
+        device = row["device"]
+        require(device in cfg["devices"] and int(row["boot_start_ns"]) >= end[device],
+                f"Invalid or overlapping measurement: {device} / {row['id']}")
+        end[device] = int(row["boot_end_ns"])
+        groups[device, row["id"]].append(row)
+    require(len(groups) == len(apps) * len(cfg["devices"]), "Unexpected devices or APKs")
     for device in cfg["devices"]:
         for app in apps:
             app[device] = measure(groups[device, app["id"]], app, cfg)
@@ -127,14 +161,17 @@ def totals(apps):
 
 
 def intro(cfg, apps):
-    _, direct, wire = totals(apps)
+    original, direct, wire = totals(apps)
     return (
         "StorePack APK 是面向 Android 应用商店全量分发的无损压缩库。服务端利用 APK 中已有的 DEFLATE 结构缩小下载包。"
         "客户端支持**边下载边还原、多线程解码和顺序流式写入**，可直接写入文件或 Android 安装会话。还原的 APK 与原签名文件逐字节一致。\n\n"
-        f"在抖音、微信、支付宝、淘宝等 **{len(apps)} 款主流 Android 应用**上，StorePack 的下载总量比直接 Zstd 19 "
-        f"少 **{1 - wire / direct:.2%}**。按[双机流式基准](#真机基准)折算，每冷读还原 100 MiB 原包，"
+        f"在抖音、微信、支付宝、淘宝等 **{len(apps)} 款主流 Android 应用**上，"
+        f"StorePack 的下载总量比原 APK 少 **{1 - wire / original:.2%}**，比直接 Zstd 19 少 **{1 - wire / direct:.2%}**。"
+        "按每 100 MiB 原包折算，[真机冷读](#真机基准)时，"
         + "，".join(
-            f"{d['name']}（{d['tier']}样本）多用 **{per100(apps, k, 'cold', 'storepack') - per100(apps, k, 'cold', 'zstd'):.0f} ms**"
+            f"{d['name']} 的文件和流式还原分别比 Zstd JNI 多用 "
+            f"**{per100(apps, k, 'cold', 'file') - per100(apps, k, 'cold', 'zstd'):.0f} ms** "
+            f"和 **{per100(apps, k, 'cold', 'stream') - per100(apps, k, 'cold', 'zstd'):.0f} ms**"
             for k, d in cfg["devices"].items()) + "。"
     )
 
@@ -158,66 +195,83 @@ def benefits(cfg, apps):
         f"| 按峰值带宽 | 0.48 元/(Mbps·天)，峰值降幅为平均降幅的 2 倍 | **{peak/1e4:,.0f} 万元** |", "",
         "两种计费方式独立估算，不能相加。实际收益取决于应用构成、商店覆盖率和计费合同。", "",
         "### 下载与还原用时", "",
-        "以 100 MiB 原包为例，按固定网速先下载再还原，取各设备冷读实测值。"
-        "估算不含系统安装和首次启动。边下载边还原时，网络传输与解码可以重叠。", "",
-        "| 设备 | 网速 | 直接 Zstd 19 | StorePack | 净省时间 | 缩短比例 |",
-        "| --- | ---: | ---: | ---: | ---: | ---: |",
+        "以 100 MiB 原包为例，按固定网速先下载再还原。下载时间按各方案的包体计算，还原时间采用真机冷读实测值。"
+        "下表单位为秒，净省时间和比例均相对直接 Zstd 19。", "",
+        "| 设备 | 网速 | Zstd JNI | 文件还原 | 文件净省 | 流式还原 | 流式净省 |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
-    for device, d in cfg["devices"].items():
+    wins = {}
+    for device, info in cfg["devices"].items():
         for speed in (5, 10):
-            a = z / speed + per100(apps, device, "cold", "zstd") / 1000
-            b = s / speed + per100(apps, device, "cold", "storepack") / 1000
-            lines.append(f"| {d['name']} | {speed} MiB/s | {a:.2f} 秒 | {b:.2f} 秒 | "
-                         f"**{a-b:.2f} 秒** | **{1-b/a:.2%}** |")
+            base = z / speed + per100(apps, device, "cold", "zstd") / 1000
+            row = [info["name"], f"{speed} MiB/s", f"{base:.3f}"]
+            for method in ("file", "stream"):
+                duration = s / speed + per100(apps, device, "cold", method) / 1000
+                delta = base - duration
+                row.extend([f"{duration:.3f}", f"{delta:.3f}（**{delta/base:.2%}**）"])
+                wins[device, speed, method] = sum(
+                    (a["zstd_bytes"] - a["apkr_bytes"]) / MIB / speed >
+                    (a[device]["cold", method][0] - a[device]["cold", "zstd"][0]) / 1000
+                    for a in apps)
+            lines.append("| " + " | ".join(row) + " |")
+    if min(wins.values()) == len(apps):
+        lines += ["", f"按单款应用的实际大小和冷读耗时计算，在两种网速、两台设备上，文件和流式接口都能缩短全部 {len(apps)} 款应用的下载与还原总用时。"]
+    lines += ["", "以上估算不含网络波动、系统安装和首次启动。边下载边还原时，网络传输与解码可以重叠。"]
     return "\n".join(lines)
 
 
 def benchmark(cfg, apps):
-    _, direct, wire = totals(apps)
-    n = len(apps)
-    measured = n * len(cfg["devices"]) * len(METHODS) * len(CACHES) * cfg["rounds"]
-    checks = measured + measured // cfg["rounds"] * cfg["warmup"]
+    original, direct, wire = totals(apps)
+    runs = len(cfg["devices"]) * len(apps) * len(CACHES) * len(METHODS) * cfg["rounds"]
     lines = [
-        f"我们在**一台高端机和一台低端机**上完成了同一批 {n} 款应用的交错测试。"
-        f"每款下载一次，直接 Zstd 共 {direct / 2**30:.3f} GiB，StorePack 共 {wire / 2**30:.3f} GiB，"
-        f"少传 **{(direct-wire)/MIB:,.2f} MiB**。StorePack 在 {sum(a['saving'] > 0 for a in apps)} 款应用上缩小了下载包，"
+        f"我们用 **StorePack Android {cfg['sdk_version']} 正式 AAR** 和 **Zstd JNI {cfg['zstd_jni']}**，"
+        f"在一台高端机和一台低端机上交错测试了同一批 {len(apps)} 款应用。"
+        f"共 **{runs:,} 次还原**，所有输出都在手机上与原签名 APK 逐字节比对，全部一致。", "",
+        "| 设备档位 | 机型 | 处理器 | 系统 | 逐应用结果 |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for key, info in cfg["devices"].items():
+        soc = {"SDM845": "骁龙 845"}.get(info["soc"], info["soc"])
+        lines.append(f"| {info['tier']} | {info['name']} | {soc} | Android {info['android']} "
+                     f"| [{len(apps)} 款明细](benchmarks/android/{key}.md) |")
+    lines += [
+        "", "档位按本次还原任务的实测处理能力划分，仅代表这两台设备。", "",
+        "### 下载量", "",
+        f"每款应用下载一次。{sum(a['saving'] > 0 for a in apps)} 款 APKR 均小于直接 Zstd，"
         f"单款节省率中位数为 **{median(a['saving'] for a in apps):.2%}**。", "",
-        "| 设备档位 | 机型 | 处理器 | 系统 | 逐应用结果 |", "| --- | --- | --- | --- | --- |",
+        "| 原 APK | 直接 Zstd 19 | StorePack | 相对 Zstd 少传 |",
+        "| ---: | ---: | ---: | ---: |",
+        f"| {original/2**30:.3f} GiB | {direct/2**30:.3f} GiB | {wire/2**30:.3f} GiB "
+        f"| **{(direct-wire)/MIB:,.2f} MiB（{1-wire/direct:.2%}）** |", "",
+        "### 每 100 MiB 原包的还原耗时", "",
+        "单位为 ms。每款应用、每种接口、每种缓存状态各测 6 次，取中位数后相加，再按原 APK 总大小折算。"
+        "额外耗时相对 Zstd JNI，差值在四舍五入前计算。", "",
+        "| 设备 | 缓存 | Zstd JNI | 文件还原 | 文件额外 | 流式还原 | 流式额外 |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
     ]
-    for key, d in cfg["devices"].items():
-        chip = "骁龙 845" if d["soc"] == "SDM845" else d["soc"]
-        lines.append(f"| {d['tier']} | {d['name']} | {chip} | Android {d['android']} | "
-                     f"[{n} 款明细](benchmarks/android/{key}.md) |")
-    lines += [
-        "", "档位按本次设备的实测处理能力划分。一加 6T 作为低端性能样本，结果仅代表这两台设备。", "",
-        "### 流式还原耗时", "",
-        f"耗时和内存来自 {cfg['date']} 的原生流式接口基准，供接入评估参考。"
-        "本次发布未重新计时全部应用。测试程序和解码库的摘要见 [run.json](benchmarks/android/run.json)。", "",
-        "单位为 ms，按每 100 MiB 原 APK 折算。先取每款应用 6 次正式测量的中位数，再将耗时相加并按原包总量换算。", "",
-        "| 设备 | 缓存 | 直接 Zstd 19 | StorePack | 额外耗时 |",
-        "| --- | --- | ---: | ---: | ---: |",
-    ]
-    for key, d in cfg["devices"].items():
+    rss = []
+    for key, info in cfg["devices"].items():
         for cache, label in CACHES.items():
-            a, b = (per100(apps, key, cache, m) for m in METHODS)
-            lines.append(f"| {d['name']} | {label} | {a:.2f} | {b:.2f} | {b-a:+.2f} |")
+            z, f, s = (per100(apps, key, cache, m) for m in METHODS)
+            prefix = f"| {info['name']} | {label} |"
+            lines.append(f"{prefix} {z:.2f} | {f:.2f} | {f-z:+.2f} | {s:.2f} | {s-z:+.2f} |")
+            peaks = []
+            for method in METHODS:
+                typical = median(a[key][cache, method][1] for a in apps) / 1024
+                maximum = max(a[key][cache, method][2] for a in apps) / 1024
+                peaks.append(f"{typical:.2f} / {maximum:.2f}")
+            rss.append(prefix + " " + " | ".join(peaks) + " |")
     lines += [
-        "", "### 进程峰值 RSS", "",
-        "单位为 MiB。典型值先取每款应用 6 次进程峰值的中位数，再取所有应用的中位数。最高值取全部正式测量中的最大值。", "",
-        "| 设备 | 缓存 | Zstd 典型值 | StorePack 典型值 | Zstd 最高值 | StorePack 最高值 |",
-        "| --- | --- | ---: | ---: | ---: | ---: |",
-    ]
-    for key, d in cfg["devices"].items():
-        for cache, label in CACHES.items():
-            typical = [median(a[key][cache, m][1] for a in apps) / 1024 for m in METHODS]
-            highest = [max(a[key][cache, m][2] for a in apps) / 1024 for m in METHODS]
-            cells = " | ".join(f"{v:.2f}" for v in typical + highest)
-            lines.append(f"| {d['name']} | {label} | {cells} |")
-    lines += [
-        "", "直接 Zstd 使用单帧单线程解码。StorePack 使用 4 个工作线程和 40 MiB 在途缓冲预算。"
-        "两种方案在手机本地交错运行，从打开文件计时到按顺序写完最后一个 APK 字节。"
-        "不含网络、缓存准备、强制刷盘、校验及安装。差值均用未取整数据计算。"
-        f"两台设备共计 **{measured:,} 次正式计时**，加上预热共 **{checks:,} 次还原**，输出均与原签名 APK 逐字节一致。",
+        "", "文件接口 `restoreFile` 并行写入新 APK 的目标偏移。流式接口 `restore` 按顺序写入输出流。"
+        "两者都使用 4 个工作线程和 40 MiB 在途分包预算。Zstd JNI 单线程解码单帧文件。"
+        "计时包含打开、还原、写入和关闭文件，不含下载、缓存准备、强制刷盘、校验和安装。", "",
+        "### 进程峰值 RSS", "",
+        "每格为**典型值 / 最高值**，单位为 MiB。典型值是各应用 6 次峰值中位数的中位数。"
+        "最高值是该设备、缓存状态和接口下全部 600 次测量的最大值。", "",
+        "| 设备 | 缓存 | Zstd JNI | 文件还原 | 流式还原 |",
+        "| --- | --- | ---: | ---: | ---: |", *rss, "",
+        "RSS 覆盖整个 Android 进程，包括 ART、Java 堆、原生库、线程栈和解码缓冲区。"
+        "40 MiB 只限制 StorePack 同时处理的分包缓冲，进程总内存还包括上述其他开销。",
     ]
     return "\n".join(lines)
 
@@ -244,39 +298,48 @@ def sizes(apps):
 
 def phone_table(device, info, apps):
     lines = [
-        f"# {info['name']} · StorePack 与直接 Zstd 19", "",
+        f"# {info['name']} · 还原耗时与进程峰值", "",
         "[双机汇总](../../README.md#真机基准) · [下载量](sizes.md) · [还原耗时](#还原耗时) · "
         "[峰值 RSS](#峰值-rss) · [结果 CSV](results.csv) · [测量方法](README.md)", "",
         f"{info['tier']}样本，{info['soc']}，Android {info['android']}。"
-        "每个数值均为同一款应用、同一方案和同一缓存条件下 6 次正式测量的中位数。"
+        "每项均取同一应用在相同缓存状态、相同接口下 6 次真机测量的中位数。"
+        "文件列对应 StorePack 的 `restoreFile`，流式列对应 `restore`，Zstd 列使用 Zstd JNI。",
     ]
-    for title, index, unit in (("还原耗时", 0, "ms，整款应用还原至写完最后一个字节"), ("峰值 RSS", 1, "MiB，整个还原进程的内存峰值")):
-        lines += ["", "## " + title, "", f"单位为 {unit}。", "",
-                  "| 应用 | 冷读 Zstd | 冷读 StorePack | 热读 Zstd | 热读 StorePack |",
-                  "| --- | ---: | ---: | ---: | ---: |"]
-        for a in apps:
-            numbers = [a[device][c, m][index] for c in CACHES for m in METHODS]
-            values = " | ".join(f"{v / (1024 if index else 1):.2f}" for v in numbers)
-            lines.append(f"| {a['name']} | {values} |")
+    for title, index, detail in (
+        ("还原耗时", 0, "单位为 ms。表中为整款应用的还原耗时，包含打开和关闭文件。"),
+        ("峰值 RSS", 1, "单位为 MiB。表中为整个 Android 进程的 RSS 峰值。"),
+    ):
+        lines += [
+            "", "## " + title, "", detail, "",
+            "| 应用 | 冷读 Zstd | 冷读文件 | 冷读流式 | 热读 Zstd | 热读文件 | 热读流式 |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        ]
+        for app in apps:
+            values = [app[device][c, m][index] for c in CACHES for m in METHODS]
+            cells = " | ".join(f"{v / (1024 if index else 1):.2f}" for v in values)
+            lines.append(f"| {app['name']} | {cells} |")
     return "\n".join(lines) + "\n"
 
 
 def csv_table(cfg, apps):
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
-    writer.writerow(["device", "id", "name", "package", "version", "cache", "apk_bytes", "zstd_bytes",
-                     "apkr_bytes", "saved_bytes", "saving_pct", "zstd_ms", "storepack_ms", "extra_ms",
-                     "zstd_median_peak_rss_kib", "storepack_median_peak_rss_kib",
-                     "zstd_max_peak_rss_kib", "storepack_max_peak_rss_kib"])
+    writer.writerow(["device", "id", "name", "package", "version", "cache", "apk_bytes",
+                     "zstd_bytes", "apkr_bytes", "saved_bytes", "saving_pct",
+                     "zstd_ms", "file_ms", "stream_ms", "file_extra_ms", "stream_extra_ms",
+                     *(f"{m}_{metric}_peak_rss_kib" for metric in ("median", "max") for m in METHODS)])
     for key in cfg["devices"]:
         for a in apps:
             for cache in CACHES:
-                z, s = (a[key][cache, m] for m in METHODS)
-                writer.writerow([key, a["id"], a["name"], a["package"], a["version"], cache,
-                                 a["apk_bytes"], a["zstd_bytes"], a["apkr_bytes"],
-                                 a["zstd_bytes"] - a["apkr_bytes"], f"{100*a['saving']:.6f}",
-                                 f"{z[0]:.4f}", f"{s[0]:.4f}", f"{s[0]-z[0]:.4f}",
-                                 z[1], s[1], z[2], s[2]])
+                runs = [a[key][cache, m] for m in METHODS]
+                z, f, s = (r[0] for r in runs)
+                writer.writerow([
+                    key, a["id"], a["name"], a["package"], a["version"], cache,
+                    a["apk_bytes"], a["zstd_bytes"], a["apkr_bytes"],
+                    a["zstd_bytes"] - a["apkr_bytes"], f"{100*a['saving']:.6f}",
+                    *(f"{ms:.7f}" for ms in (z, f, s, f-z, s-z)),
+                    *(r[idx] for idx in (1, 2) for r in runs),
+                ])
     return out.getvalue()
 
 
@@ -300,12 +363,12 @@ def release_notes(apps):
         "- `restore` 从输入流读取 APKR，按序写入输出流，支持边下载边还原。", "",
         "默认使用 4 个工作线程和 40 MiB 共享分包缓冲预算。最低预算为 25 MiB，进程内存还包括 Zstd 上下文和线程栈等开销。", "",
         "## 命令行工具", "",
-        "选择对应平台的压缩包，解压后运行 `./storepack-apk --help`。CLI 和 SDK 使用 `ZZJZZH01` 分发格式。", "",
+        "选择对应平台的压缩包，解压后运行 `./storepack-apk --help`。CLI 生成的 APKR 可直接交给 Android SDK 还原。", "",
         " · ".join(f"[{name}]({assets}/storepack-apk-{tag}-{platform}.tar.gz)" for name, platform in [
             ("Linux x86-64", "linux-x86_64"), ("Linux ARM64", "linux-arm64"),
             ("macOS 通用版", "macos-universal"), ("Android arm64-v8a", "android-arm64-v8a")]), "",
         f"[全部附件校验值]({assets}/SHA256SUMS) · [命令行用法]({readme}#快速开始) · "
-        f"[算法与文件格式]({readme}#算法与文件格式) · [双机基准]({readme}#真机基准)",
+        f"[算法与文件格式]({readme}#算法与文件格式) · [双机基准]({REPO}/blob/main/README.md#真机基准)",
     ]
     return "\n".join(lines) + "\n"
 
@@ -334,7 +397,7 @@ def main():
             require(file.read_text(encoding="utf-8") == content, f"Stale benchmark: {file}")
     count = len(apps) * len(cfg["devices"]) * len(METHODS) * len(CACHES)
     print(f"Validated {len(apps)} APKs on {len(cfg['devices'])} devices, "
-          f"{count * cfg['rounds']:,} measured runs and {count * cfg['warmup']:,} warm-ups.")
+          f"{count * cfg['rounds']:,} byte-verified measurements.")
 
 
 if __name__ == "__main__":

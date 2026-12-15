@@ -15,8 +15,8 @@ StorePack APK 0.7.1 面向 Android 应用商店的全量分发。服务端缩小
 
 ## 命令行工具
 
-选择对应平台的压缩包，解压后运行 `./storepack-apk --help`。CLI 和 SDK 使用 `ZZJZZH01` 分发格式。
+选择对应平台的压缩包，解压后运行 `./storepack-apk --help`。CLI 生成的 APKR 可直接交给 Android SDK 还原。
 
 [Linux x86-64](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.7.1/storepack-apk-v0.7.1-linux-x86_64.tar.gz) · [Linux ARM64](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.7.1/storepack-apk-v0.7.1-linux-arm64.tar.gz) · [macOS 通用版](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.7.1/storepack-apk-v0.7.1-macos-universal.tar.gz) · [Android arm64-v8a](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.7.1/storepack-apk-v0.7.1-android-arm64-v8a.tar.gz)
 
-[全部附件校验值](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.7.1/SHA256SUMS) · [命令行用法](https://github.com/zzjzzj1/storepack-apk/blob/v0.7.1/README.md#快速开始) · [算法与文件格式](https://github.com/zzjzzj1/storepack-apk/blob/v0.7.1/README.md#算法与文件格式) · [双机基准](https://github.com/zzjzzj1/storepack-apk/blob/v0.7.1/README.md#真机基准)
+[全部附件校验值](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.7.1/SHA256SUMS) · [命令行用法](https://github.com/zzjzzj1/storepack-apk/blob/v0.7.1/README.md#快速开始) · [算法与文件格式](https://github.com/zzjzzj1/storepack-apk/blob/v0.7.1/README.md#算法与文件格式) · [双机基准](https://github.com/zzjzzj1/storepack-apk/blob/main/README.md#真机基准)
