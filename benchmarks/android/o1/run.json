@@ -1,11 +1,8 @@
 {
-  "date": "2026-12-15",
-  "sdk_version": "0.7.1",
   "zstd": "1.5.7",
   "zstd_jni": "1.5.7-12",
   "level": 19,
   "workers": 4,
-  "budget_mib": 40,
   "rounds": 6,
   "abi": "arm64-v8a",
   "page_size": 4096,
@@ -15,36 +12,73 @@
     "file": "StorePack.restoreFile",
     "stream": "StorePack.restore"
   },
+  "zstd_aar_sha256": "d941f350817e48af4cc72f9f473a3ce400727e3e93c8d85a3f623d2907d99bf2",
   "devices": {
     "redmi": {
       "name": "REDMI K80 Ultra",
       "model": "25060RK16C",
       "android": "17",
       "soc": "MT6991",
-      "tier": "高端机"
+      "tier": "高端机",
+      "sdk_version": "0.7.1"
+    },
+    "vivo": {
+      "name": "vivo S15 Pro",
+      "model": "V2207A",
+      "android": "14",
+      "soc": "天玑 8100",
+      "sdk_version": "0.8.0",
+      "tier": "中端机"
     },
     "oneplus": {
       "name": "一加 6T",
       "model": "ONEPLUS A6010",
       "android": "10",
       "soc": "SDM845",
-      "tier": "低端机"
+      "tier": "低端机",
+      "sdk_version": "0.7.1"
     }
   },
   "case_manifest_sha256": "edc673df6cb21911b138b7fa0421cd5d91c09e18042631f45f596dfa76a08dbf",
-  "trials_sha256": "cd7b5cbb7a89be3caaf37030443af006d9786a351417c46cfb159bd4da94125c",
-  "storepack_aar_sha256": "90dc724d7dd212e7e93fe7855154d042995443981590d086c57c364c50a50b9f",
-  "zstd_aar_sha256": "d941f350817e48af4cc72f9f473a3ce400727e3e93c8d85a3f623d2907d99bf2",
-  "benchmark_sha256": "abdb85a897db0ab56cb41f794307ff0d7471dfa3946ad7e984d691ade4de72bd",
-  "device_files_sha256": {
-    "round.sh": "9454cefa6e1977311da9911568237cc0856b47b034794365ab7247061d9955ef",
-    "bench.jar": "ad5105e58b86ad59059a1a9f90605be16a31447e7adb70fefcc456fc30c1d8b3",
-    "libstorepack_jni.so": "e096060cb03b1eb9b590124994288eed753f228a98cce0b518f0ad34cbaf7b02",
-    "sync-inputs": "1a6e184371e2ff49f0f16365111a8710d9c2198fc9fbe2f5e0017e321f82291f",
-    "compare": "df38bdb02bac4d55f7f354ac74428313e98674bc1ecc464873ffdf935d2397a2",
-    "libzstd-jni-1.5.7-12.so": "62882cee334f92a3c849c5e853ad7b9b7ba83da0a9355a6382ed3fdd0367b376",
-    "libtrialclock.so": "882ed9472a3b10b22ae13f9d12300dc88c13de2d0d1c63d693572a25608b149a"
-  },
-  "source_commit": "48ca646e49557e567c39f21fe70ad8f90bcb4d46",
-  "source_trials_sha256": "5db8def955b46ded5af71e2654454004b964ffeafc1ae208aa06481ed8460909"
+  "trials_sha256": "70add6dd6a7b25047dc7f3d5e31918fd959c8e50d96644e48de88d8f0e0f9298",
+  "builds": {
+    "0.7.1": {
+      "dates": [
+        "2026-12-15"
+      ],
+      "source_commit": "48ca646e49557e567c39f21fe70ad8f90bcb4d46",
+      "source_trials_sha256": "5db8def955b46ded5af71e2654454004b964ffeafc1ae208aa06481ed8460909",
+      "budget_mib": 40,
+      "storepack_aar_sha256": "90dc724d7dd212e7e93fe7855154d042995443981590d086c57c364c50a50b9f",
+      "benchmark_sha256": "abdb85a897db0ab56cb41f794307ff0d7471dfa3946ad7e984d691ade4de72bd",
+      "device_files_sha256": {
+        "round.sh": "9454cefa6e1977311da9911568237cc0856b47b034794365ab7247061d9955ef",
+        "bench.jar": "ad5105e58b86ad59059a1a9f90605be16a31447e7adb70fefcc456fc30c1d8b3",
+        "libstorepack_jni.so": "e096060cb03b1eb9b590124994288eed753f228a98cce0b518f0ad34cbaf7b02",
+        "sync-inputs": "1a6e184371e2ff49f0f16365111a8710d9c2198fc9fbe2f5e0017e321f82291f",
+        "compare": "df38bdb02bac4d55f7f354ac74428313e98674bc1ecc464873ffdf935d2397a2",
+        "libzstd-jni-1.5.7-12.so": "62882cee334f92a3c849c5e853ad7b9b7ba83da0a9355a6382ed3fdd0367b376",
+        "libtrialclock.so": "882ed9472a3b10b22ae13f9d12300dc88c13de2d0d1c63d693572a25608b149a"
+      }
+    },
+    "0.8.0": {
+      "dates": [
+        "2026-12-17"
+      ],
+      "initial_mib": 40,
+      "budget_mib": "auto",
+      "storepack_aar_sha256": "74c9be2d9d78a1878de5789914bf5ea67eaa77567760ccc99d0dd072174313c6",
+      "benchmark_sha256": "7b5b32ef264c2c9532131274fd3e465b33fb3902fcb4721dca320ae4059e5296",
+      "device_files_sha256": {
+        "bench.jar": "767664c63711e7900995e2e03ad770cab025117215fdaffc29cef4b69bf8c3ba",
+        "check.jar": "cc8257da3287fa2b22af63cb39e03a1285e369a74922ab88b893928c4e3f6337",
+        "compare": "df38bdb02bac4d55f7f354ac74428313e98674bc1ecc464873ffdf935d2397a2",
+        "libstorepack_jni.so": "2fbae445e32d74328a8ec11ecca9309e5ad2f21a9695cb595f38839d24b03c9a",
+        "libtrialclock.so": "882ed9472a3b10b22ae13f9d12300dc88c13de2d0d1c63d693572a25608b149a",
+        "libzstd-jni-1.5.7-12.so": "62882cee334f92a3c849c5e853ad7b9b7ba83da0a9355a6382ed3fdd0367b376",
+        "round.sh": "9454cefa6e1977311da9911568237cc0856b47b034794365ab7247061d9955ef",
+        "sync-inputs": "1a6e184371e2ff49f0f16365111a8710d9c2198fc9fbe2f5e0017e321f82291f"
+      }
+    }
+  }
 }

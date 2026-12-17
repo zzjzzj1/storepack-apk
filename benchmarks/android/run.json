@@ -17,6 +17,12 @@
     "stream": "StorePack.restore"
   },
   "devices": {
+    "redmi": {
+      "name": "REDMI K80 Ultra",
+      "model": "25060RK16C",
+      "android": "17",
+      "soc": "MT6991"
+    },
     "vivo": {
       "name": "vivo S15 Pro",
       "model": "V2207A",
@@ -53,7 +59,7 @@
   "records_sha256": {
     "cases.csv": "732a152797c9cf2e19c1db4209c18de51388413c39ee61114298012bdaa0c11e",
     "parts.csv": "254fa60380b9c2dc02fafdade9def8a7867fe13b1cc39428744618fd1d9b025b",
-    "checks.csv": "49fd06dfaa596a283f36ddc41200bde2f25cfdddf7390e33fb8f7bde1328cbce",
-    "trials.csv": "c1eb33804a6fbc91718897ceb7293063d611fe2154fea518324e504f65d18553"
+    "checks.csv": "9238336dc321b3c09ab7081611080b9dffc0203f33c7f7d277b1507da39f786b",
+    "trials.csv": "ee20fb56b8b69395aff79a4e96c9566846c03940f94b4b4c83bb19c0b7d91ae6"
   }
 }

@@ -19,6 +19,7 @@ REPO = "https://github.com/zzjzzj1/storepack-apk"
 CACHES = {"cold": "冷读", "warm": "热读"}
 METHODS = ("zstd", "file", "stream")
 VARIANTS = {"original": "原签名包", "stored": "DEX/SO 免压缩模拟包"}
+DEVICES = ("redmi", "vivo", "oneplus")
 APP_COUNT = 100
 MANIFEST = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
 RELEASE = re.search(r'^version\s*=\s*"([^"]+)"', MANIFEST, re.M).group(1)
@@ -99,7 +100,7 @@ def measure(rows, app, config, mode="o2"):
 
 def configurations():
     cfg = json.loads((HERE / "run.json").read_text(encoding="utf-8"))
-    require(set(cfg["devices"]) == {"vivo", "oneplus"} and cfg["variants"] == list(VARIANTS),
+    require(tuple(cfg["devices"]) == DEVICES and cfg["variants"] == list(VARIANTS),
             "Wrong benchmark devices or input variants")
     require((cfg["initial_mib"], cfg["structured_mib"], cfg["abi"]) == (40, 100, "arm64-v8a"),
             "Wrong automatic budget or ABI")
@@ -237,12 +238,23 @@ def load():
 def load_o1(original, cfg):
     """Keep each O1 measurement paired with its own Zstd run, even on shared devices."""
     source = json.loads((HERE / "o1/run.json").read_text(encoding="utf-8"))
-    require(set(source["devices"]) == {"redmi", "oneplus"}
-            and source["budget_mib"] == 40
-            and re.fullmatch(r"[0-9a-f]{40}", source["source_commit"])
-            and all(source[k] == cfg[k] for k in ("zstd", "zstd_jni", "level", "rounds", "workers",
-                                                 "abi", "page_size", "runner", "methods")),
-            "Invalid O1 benchmark source")
+    require(tuple(source["devices"]) == DEVICES
+            and all(source[k] == cfg[k] for k in ("zstd", "zstd_jni", "zstd_aar_sha256", "level",
+                                                  "rounds", "workers", "abi", "page_size",
+                                                  "runner", "methods")), "Invalid O1 benchmark source")
+    # Each O1 result retains the SDK and budget used by its own driver.
+    versions = {d: info["sdk_version"] for d, info in source["devices"].items()}
+    require(versions == {"redmi": "0.7.1", "vivo": RELEASE, "oneplus": "0.7.1"}
+            and set(source["builds"]) == set(versions.values()), "Wrong O1 device/SDK mapping")
+    for device, info in source["devices"].items():
+        require(all(info[k] == cfg["devices"][device][k] for k in ("name", "model", "android")),
+                f"Device identity mismatch for {device}")
+    legacy, current = source["builds"]["0.7.1"], source["builds"][RELEASE]
+    require(legacy["budget_mib"] == 40 and re.fullmatch(r"[0-9a-f]{40}", legacy["source_commit"]),
+            "Invalid O1 reference build")
+    require(all(current[k] == cfg[k] for k in ("budget_mib", "initial_mib", "storepack_aar_sha256",
+                                                "benchmark_sha256", "device_files_sha256")),
+            "O1 and O2 drivers differ for the current SDK")
     rows = records("o1/cases.csv", source["case_manifest_sha256"])
     require(len(rows) == len(original), "Wrong O1 case count")
     apps = {}
@@ -261,9 +273,10 @@ def load_o1(original, cfg):
                 "Unknown or overlapping O1 measurement")
         end[d] = int(r["boot_end_ns"])
         samples[d, r["id"]].append(r)
-    for d in source["devices"]:
+    for d, version in versions.items():
+        run = {**source, **source["builds"][version]}
         for index, a in apps.items():
-            a[d] = measure(samples[d, index], a, source, "o1")
+            a[d] = measure(samples[d, index], a, run, "o1")
     return source, {"original": list(apps.values())}
 
 
@@ -295,7 +308,7 @@ def intro(cfg, groups):
         "客户端可以跳过这两类条目的 DEFLATE 重建，沿用整包下载流程，"
         "用 [`restoreFile`](#1-restorefile-还原到本地-apk) 还原到本地 APK。\n>\n"
         f"> 在 {len(stored)} 款 DEX 和 SO 均免压缩的模拟包上，O2 比直接 Zstd 19 少传 **{1-o_mock/z_mock:.2%}**。"
-        f"其中 **{faster}/{len(stored)} 款**在两台手机的冷读和热读测试中，"
+        f"其中 **{faster}/{len(stored)} 款**在三台手机的冷读和热读测试中，"
         "O2 文件还原（4 线程）的耗时中位数均低于 Zstd JNI（单线程）。"
         "这一速度结论仅适用于文件接口。"
     )
@@ -365,15 +378,15 @@ def size_table(groups):
     return lines + ["", "括号内为相对同组直接 Zstd 19 的下载降幅。" + "".join(counts)]
 
 
-def o1_table(cfg, groups):
-    apps = groups["original"]
-    lines = ["| 设备 | 缓存 | Zstd JNI | O1 文件 | 文件差值 | O1 流式 | 流式差值 |",
+def timing_table(cfg, apps, mode):
+    lines = [f"| 设备 | 缓存 | Zstd JNI | {mode} 文件 | 文件差值 | {mode} 流式 | 流式差值 |",
              "| --- | --- | ---: | ---: | ---: | ---: | ---: |"]
-    for device, info in cfg["devices"].items():
+    for device in DEVICES:
+        name = cfg["devices"][device]["name"]
         for cache, label in CACHES.items():
             z, f, s = (per100(apps, device, cache, m) for m in METHODS)
-            lines.append(f"| {info['name']} | {label} | {z:.2f} | {f:.2f} | {f-z:+.2f} | "
-                         f"{s:.2f} | {s-z:+.2f} |")
+            lines.append(f"| {name} | {label} | {z:,.2f} | {f:,.2f} | {f-z:+,.2f} | "
+                         f"{s:,.2f} | {s-z:+,.2f} |")
     return lines
 
 
@@ -405,15 +418,25 @@ def stored_comparison(cfg, groups):
             "。若只有 DEX 免压缩，仍需考虑 SO 的重建耗时。")
 
 
+def result_links(cfg, mode):
+    directory = "benchmarks/android" + ("/o1" if mode == "O1" else "")
+    links = [f"[{d['name']} 明细]({directory}/{k}.md)" for k, d in cfg["devices"].items()]
+    links += [f"[{mode} 逐应用结果]({directory}/results.csv)", f"[{mode} 逐轮计时]({directory}/trials.csv)"]
+    return " · ".join(links)
+
+
 def benchmark(cfg, groups, o1_cfg, o1_groups):
     rows = groups["original"]
     converted = sum(a["deflated_code"] for a in rows)
     count = sum(a["dex_count"] + a["so_count"] for a in rows)
     trials = APP_COUNT * len(groups) * len(cfg["devices"]) * len(METHODS) * len(CACHES) * cfg["rounds"]
     checks = APP_COUNT * len(groups) * len(cfg["devices"]) * 8
-    source = f"{REPO}/tree/{o1_cfg['source_commit']}/benchmarks/android"
+    source = f"{REPO}/tree/{o1_cfg['builds']['0.7.1']['source_commit']}/benchmarks/android"
+    o1_trials = len(o1_groups["original"]) * len(DEVICES) * len(METHODS) * len(CACHES) * o1_cfg["rounds"]
     lines = [
-        f"同一批 **{APP_COUNT} 款主流应用**，每款准备两份输入。服务端分别生成直接 Zstd 19、O1 和 O2 包。", "",
+        f"同一批 **{APP_COUNT} 款主流应用**在三台手机上完成 O1 和 O2 测试。"
+        "按本次测试的还原性能，REDMI K80 Ultra、vivo S15 Pro 和一加 6T 分别代表高、中、低三档。"
+        f"共完成 **{o1_trials+trials:,} 次交错计时**和 **{checks:,} 次独立回归**，所有输出均与对应输入逐字节一致。", "",
         f"- **原签名包**保留开发者提交的 ZIP 布局。共 {count:,} 个 DEX 和 SO 条目，"
         f"其中 {converted:,} 个采用 DEFLATE，{count-converted:,} 个采用 STORED。",
         "- **免压缩模拟包**将同一批应用的 DEX 和 SO 改为 ZIP STORED，其他条目的负载保持不变。"
@@ -422,24 +445,22 @@ def benchmark(cfg, groups, o1_cfg, o1_groups):
         "按每款应用各下载一次汇总。分发时如另行拆片，还要计入分片头和清单。"
         "[逐应用包体与节省比例](benchmarks/android/sizes.md)", "",
         "### 每 100 MiB 输出的还原耗时", "",
-        f"单位为毫秒。每台设备、应用、输入、接口和缓存状态各测 6 次，先取中位数，再按该组还原后的总字节数折算。"
-        f"两组测试均与 Zstd JNI {cfg['zstd_jni']} 交错运行。**每种模式只与同行的 Zstd 对照比较**，"
-        "两组使用不同的设备组合和 SDK，不能直接相减来判断模式间的速度差异。", "",
+        "单位为毫秒。"
+        "每台设备、应用、输入、接口和缓存状态各测 6 次，先取中位数，再按该组还原后的总字节数折算。"
+        f"O1 和 O2 分别与 Zstd JNI {cfg['zstd_jni']} 交错运行。**每种模式只与同行的 Zstd 对照比较**。"
+        "同一台设备在不同组的 Zstd 基线也可能不同。差值为 StorePack 耗时减去同组 Zstd 耗时。", "",
         "#### O1 · 原签名包", "",
-        f"数据来自 [StorePack Android {o1_cfg['sdk_version']} 的 7,200 次真机计时]({source})，"
-        "覆盖 REDMI K80 Ultra 和一加 6T。100 份原签名 APK、直接 Zstd 和 O1 文件的 SHA-256 均与本次输入一致。"
-        "差值为 O1 减去同组 Zstd JNI。", "",
-        *o1_table(o1_cfg, o1_groups), "",
-        "[REDMI K80 Ultra 明细](benchmarks/android/o1/redmi.md) · [一加 6T 明细](benchmarks/android/o1/oneplus.md)"
-        " · [O1 逐应用结果](benchmarks/android/o1/results.csv) · [O1 逐轮计时](benchmarks/android/o1/trials.csv)", "",
-        "#### O2 · 原签名包与 DEX/SO 免压缩模拟包", "",
-        f"使用 [StorePack Android {RELEASE} AAR](android/demo/libs/storepack-android-{RELEASE}.aar) 在 vivo S15 Pro "
-        f"和一加 6T 上完成 **{trials:,} 次交错计时**。另对 O1 整包及 O1、O2 的三个分段接口做了 "
-        f"**{checks:,} 次独立回归**。所有输出均与各自输入逐字节一致。", "",
-        *elapsed_table(cfg, groups, CACHES), "",
-        stored_comparison(cfg, groups), "",
-        "[vivo S15 Pro 明细](benchmarks/android/vivo.md) · [一加 6T 明细](benchmarks/android/oneplus.md)"
-        " · [O2 逐应用结果](benchmarks/android/results.csv) · [O2 逐轮计时](benchmarks/android/trials.csv)", "",
+        f"共 **{o1_trials:,} 次交错计时**。vivo S15 Pro 使用 SDK {RELEASE}，"
+        f"REDMI K80 Ultra 和一加 6T 使用 [SDK 0.7.1 实测数据]({source})。"
+        "三台设备的原签名 APK、直接 Zstd 和 O1 输入逐一核对过 SHA-256。", "",
+        *timing_table(o1_cfg, o1_groups["original"], "O1"), "", result_links(o1_cfg, "O1"), "",
+        "#### O2 · 原签名包", "",
+        f"两种输入均使用同一份 [Android SDK {RELEASE} AAR](android/demo/libs/storepack-android-{RELEASE}.aar)，"
+        f"各完成 **{trials//len(groups):,} 次交错计时**。", "",
+        *timing_table(cfg, groups["original"], "O2"), "",
+        "#### O2 · DEX/SO 免压缩模拟包", "",
+        *timing_table(cfg, groups["stored"], "O2"), "",
+        stored_comparison(cfg, groups), "", result_links(cfg, "O2"), "",
         "文件接口 `restoreFile` 并行写入目标偏移，流式接口 `restore` 按原顺序写出。"
         "两者均使用 4 个工作线程。Zstd JNI 单线程解码单帧文件。"
         "计时包含本地打开、还原、写入和关闭，不含下载、预置缓存、强制刷盘、比对和安装。"
@@ -453,7 +474,7 @@ def benchmark(cfg, groups, o1_cfg, o1_groups):
 
 def sizes(groups):
     lines = ["# APK 下载大小", "",
-             "[基准说明](README.md) · [输入清单](cases.csv) · [双机汇总](../../README.md#真机基准)", "",
+             "[基准说明](README.md) · [输入清单](cases.csv) · [真机汇总](../../README.md#真机基准)", "",
              *size_table(groups), "",
              "逐应用表内大小以 MiB 计。O1、O2 的降幅分别与同一输入直接 Zstd 19 的大小比较。"
              "免压缩组只改动 DEX 和 SO 的存储方式及必要的 ZIP 元数据。模拟包不用于安装。", "",
@@ -480,9 +501,10 @@ def sizes(groups):
 
 def phone_table(key, info, groups, mode):
     prefix = "../" if mode == "o1" else ""
+    sdk = info.get("sdk_version", RELEASE)
     lines = [f"# {mode.upper()} · {info['name']} · 还原耗时", "",
              f"[基准说明]({prefix}README.md) · [下载大小]({prefix}sizes.md) · [逐应用结果](results.csv)", "",
-             f"{info['model']}，{info['soc']}，Android {info['android']}，arm64-v8a。"
+             f"{info['model']}，{info['soc']}，Android {info['android']}，arm64-v8a，StorePack SDK {sdk}。"
              "每项为 6 轮交错测量的耗时中位数，单位为毫秒。每行对应整份输入。"
              f"差值为 {mode.upper()} 减去 Zstd JNI，负值表示 {mode.upper()} 更快。增量内存测试中。", "",
              " · ".join(f"[{VARIANTS[v]} · {label}](#{v}-{cache})"
@@ -541,11 +563,11 @@ def release_notes(cfg, groups):
         "ZIP DEFLATE 条目需要额外重建压缩流，STORED 条目可直接恢复明文。"
         "其他资源沿用 O1。大条目可以在一个 Zstd 帧内逐段还原。", "",
         "下表按每 100 MiB 还原输出折算冷读耗时，单位为毫秒。"
-        "两台设备均使用本次发布的 AAR，文件和流式接口各使用 4 个工作线程。", "",
+        "三台设备均使用本次发布的 AAR，文件和流式接口各使用 4 个工作线程。", "",
         *elapsed_table(cfg, groups, ["cold"]), "",
         stored_comparison(cfg, groups), "",
         f"[O2 原理与开源参考]({blob}/docs/o2.md) · [下载量明细]({blob}/benchmarks/android/sizes.md) · "
-        f"[O1 和 O2 真机耗时]({readme}#真机基准) · [测试方法]({tree}/benchmarks/android)", "",
+        f"[O1 和 O2 真机耗时]({REPO}#真机基准) · [测试方法]({REPO}/tree/main/benchmarks/android)", "",
         "**增量内存测试中。**", "",
         "## Android SDK 与分段还原", "",
         f"[下载 AAR]({aar}) · [SHA-256]({aar}.sha256) · [接入文档]({tree}/android) · "

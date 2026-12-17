@@ -13,18 +13,20 @@ StorePack APK 0.8.0 面向 Android 应用商店的全量分发。服务端可选
 
 O2 对 DEX 字符串、索引和指令分列，对 ARM64 SO 归一化分支目标并分离地址和立即数。ZIP DEFLATE 条目需要额外重建压缩流，STORED 条目可直接恢复明文。其他资源沿用 O1。大条目可以在一个 Zstd 帧内逐段还原。
 
-下表按每 100 MiB 还原输出折算冷读耗时，单位为毫秒。两台设备均使用本次发布的 AAR，文件和流式接口各使用 4 个工作线程。
+下表按每 100 MiB 还原输出折算冷读耗时，单位为毫秒。三台设备均使用本次发布的 AAR，文件和流式接口各使用 4 个工作线程。
 
 | 输入 | 设备 | 缓存 | Zstd JNI | O2 文件 | O2 流式 |
 | --- | --- | --- | ---: | ---: | ---: |
+| 原签名包 | REDMI K80 Ultra | 冷读 | 149 | 780 | 1,529 |
 | 原签名包 | vivo S15 Pro | 冷读 | 236 | 1,099 | 2,034 |
 | 原签名包 | 一加 6T | 冷读 | 410 | 1,487 | 2,879 |
+| DEX/SO 免压缩模拟包 | REDMI K80 Ultra | 冷读 | 246 | 126 | 282 |
 | DEX/SO 免压缩模拟包 | vivo S15 Pro | 冷读 | 390 | 214 | 422 |
 | DEX/SO 免压缩模拟包 | 一加 6T | 冷读 | 706 | 490 | 789 |
 
-**DEX 已免压缩的应用，建议优先使用 O2。** 本组模拟包同时将 DEX 和 SO 设为 ZIP STORED，可跳过这两类条目的 DEFLATE 重建。与同组 Zstd JNI 的冷读耗时相比，vivo S15 Pro 的文件还原耗时缩短 45.2%，流式还原耗时增加 8.2%。一加 6T 的文件还原耗时缩短 30.6%，流式还原耗时增加 11.8%。若只有 DEX 免压缩，仍需考虑 SO 的重建耗时。
+**DEX 已免压缩的应用，建议优先使用 O2。** 本组模拟包同时将 DEX 和 SO 设为 ZIP STORED，可跳过这两类条目的 DEFLATE 重建。与同组 Zstd JNI 的冷读耗时相比，REDMI K80 Ultra 的文件还原耗时缩短 48.6%，流式还原耗时增加 14.6%。vivo S15 Pro 的文件还原耗时缩短 45.2%，流式还原耗时增加 8.2%。一加 6T 的文件还原耗时缩短 30.6%，流式还原耗时增加 11.8%。若只有 DEX 免压缩，仍需考虑 SO 的重建耗时。
 
-[O2 原理与开源参考](https://github.com/zzjzzj1/storepack-apk/blob/v0.8.0/docs/o2.md) · [下载量明细](https://github.com/zzjzzj1/storepack-apk/blob/v0.8.0/benchmarks/android/sizes.md) · [O1 和 O2 真机耗时](https://github.com/zzjzzj1/storepack-apk/blob/v0.8.0/README.md#真机基准) · [测试方法](https://github.com/zzjzzj1/storepack-apk/tree/v0.8.0/benchmarks/android)
+[O2 原理与开源参考](https://github.com/zzjzzj1/storepack-apk/blob/v0.8.0/docs/o2.md) · [下载量明细](https://github.com/zzjzzj1/storepack-apk/blob/v0.8.0/benchmarks/android/sizes.md) · [O1 和 O2 真机耗时](https://github.com/zzjzzj1/storepack-apk#真机基准) · [测试方法](https://github.com/zzjzzj1/storepack-apk/tree/main/benchmarks/android)
 
 **增量内存测试中。**
 

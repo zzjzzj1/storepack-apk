@@ -8,7 +8,7 @@ StorePack APK 是面向 Android 应用商店全量分发的无损压缩库。服
 
 > **DEX 已免压缩（ZIP STORED）的应用，建议直接使用 O2。** 如果 SO 也免压缩，客户端可以跳过这两类条目的 DEFLATE 重建，沿用整包下载流程，用 [`restoreFile`](#1-restorefile-还原到本地-apk) 还原到本地 APK。
 >
-> 在 100 款 DEX 和 SO 均免压缩的模拟包上，O2 比直接 Zstd 19 少传 **10.80%**。其中 **100/100 款**在两台手机的冷读和热读测试中，O2 文件还原（4 线程）的耗时中位数均低于 Zstd JNI（单线程）。这一速度结论仅适用于文件接口。
+> 在 100 款 DEX 和 SO 均免压缩的模拟包上，O2 比直接 Zstd 19 少传 **10.80%**。其中 **100/100 款**在三台手机的冷读和热读测试中，O2 文件还原（4 线程）的耗时中位数均低于 Zstd JNI（单线程）。这一速度结论仅适用于文件接口。
 
 <!-- android-summary-end -->
 
@@ -44,8 +44,12 @@ O1 保留原有的 LZ77 匹配决策。O2 进一步利用 DEX 和 ARM64 SO 的�
 | --- | --- | ---: | ---: | ---: | ---: |
 | O1 | REDMI K80 Ultra | 5 MiB/s | 18.84 s | 17.28 s（8.29%） | 17.30 s（8.18%） |
 | O1 | REDMI K80 Ultra | 10 MiB/s | 9.50 s | 8.73 s（8.02%） | 8.75 s（7.81%） |
+| O1 | vivo S15 Pro | 5 MiB/s | 18.91 s | 17.40 s（8.00%） | 17.44 s（7.75%） |
+| O1 | vivo S15 Pro | 10 MiB/s | 9.57 s | 8.85 s（7.45%） | 8.90 s（6.96%） |
 | O1 | 一加 6T | 5 MiB/s | 19.09 s | 17.65 s（7.52%） | 17.70 s（7.27%） |
 | O1 | 一加 6T | 10 MiB/s | 9.75 s | 9.11 s（6.53%） | 9.16 s（6.05%） |
+| O2 | REDMI K80 Ultra | 5 MiB/s | 18.83 s | 16.38 s（13.04%） | 17.12 s（9.06%） |
+| O2 | REDMI K80 Ultra | 10 MiB/s | 9.49 s | 8.58 s（9.61%） | 9.33 s（1.72%） |
 | O2 | vivo S15 Pro | 5 MiB/s | 18.92 s | 16.69 s（11.76%） | 17.63 s（6.81%） |
 | O2 | vivo S15 Pro | 10 MiB/s | 9.58 s | 8.90 s（7.11%） | 9.83 s（-2.66%） |
 | O2 | 一加 6T | 5 MiB/s | 19.09 s | 17.08 s（10.53%） | 18.47 s（3.24%） |
@@ -61,7 +65,7 @@ O1 保留原有的 LZ77 匹配决策。O2 进一步利用 DEX 和 ARM64 SO 的�
 
 <!-- android-benchmark-start -->
 
-同一批 **100 款主流应用**，每款准备两份输入。服务端分别生成直接 Zstd 19、O1 和 O2 包。
+同一批 **100 款主流应用**在三台手机上完成 O1 和 O2 测试。按本次测试的还原性能，REDMI K80 Ultra、vivo S15 Pro 和一加 6T 分别代表高、中、低三档。共完成 **32,400 次交错计时**和 **4,800 次独立回归**，所有输出均与对应输入逐字节一致。
 
 - **原签名包**保留开发者提交的 ZIP 布局。共 12,139 个 DEX 和 SO 条目，其中 12,065 个采用 DEFLATE，74 个采用 STORED。
 - **免压缩模拟包**将同一批应用的 DEX 和 SO 改为 ZIP STORED，其他条目的负载保持不变。模拟包仅用于测量和字节比对，未重新签名，不用于安装。
@@ -79,39 +83,50 @@ O1 保留原有的 LZ77 匹配决策。O2 进一步利用 DEX 和 ARM64 SO 的�
 
 ### 每 100 MiB 输出的还原耗时
 
-单位为毫秒。每台设备、应用、输入、接口和缓存状态各测 6 次，先取中位数，再按该组还原后的总字节数折算。两组测试均与 Zstd JNI 1.5.7-12 交错运行。**每种模式只与同行的 Zstd 对照比较**，两组使用不同的设备组合和 SDK，不能直接相减来判断模式间的速度差异。
+单位为毫秒。每台设备、应用、输入、接口和缓存状态各测 6 次，先取中位数，再按该组还原后的总字节数折算。O1 和 O2 分别与 Zstd JNI 1.5.7-12 交错运行。**每种模式只与同行的 Zstd 对照比较**。同一台设备在不同组的 Zstd 基线也可能不同。差值为 StorePack 耗时减去同组 Zstd 耗时。
 
 #### O1 · 原签名包
 
-数据来自 [StorePack Android 0.7.1 的 7,200 次真机计时](https://github.com/zzjzzj1/storepack-apk/tree/48ca646e49557e567c39f21fe70ad8f90bcb4d46/benchmarks/android)，覆盖 REDMI K80 Ultra 和一加 6T。100 份原签名 APK、直接 Zstd 和 O1 文件的 SHA-256 均与本次输入一致。差值为 O1 减去同组 Zstd JNI。
+共 **10,800 次交错计时**。vivo S15 Pro 使用 SDK 0.8.0，REDMI K80 Ultra 和一加 6T 使用 [SDK 0.7.1 实测数据](https://github.com/zzjzzj1/storepack-apk/tree/48ca646e49557e567c39f21fe70ad8f90bcb4d46/benchmarks/android)。三台设备的原签名 APK、直接 Zstd 和 O1 输入逐一核对过 SHA-256。
 
 | 设备 | 缓存 | Zstd JNI | O1 文件 | 文件差值 | O1 流式 | 流式差值 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | REDMI K80 Ultra | 冷读 | 155.15 | 192.41 | +37.26 | 212.06 | +56.91 |
 | REDMI K80 Ultra | 热读 | 108.43 | 180.42 | +71.99 | 195.95 | +87.52 |
+| vivo S15 Pro | 冷读 | 226.87 | 312.71 | +85.84 | 360.12 | +133.26 |
+| vivo S15 Pro | 热读 | 151.42 | 290.77 | +139.36 | 320.14 | +168.73 |
 | 一加 6T | 冷读 | 407.17 | 569.53 | +162.36 | 616.51 | +209.34 |
 | 一加 6T | 热读 | 244.50 | 439.57 | +195.07 | 473.18 | +228.68 |
 
-[REDMI K80 Ultra 明细](benchmarks/android/o1/redmi.md) · [一加 6T 明细](benchmarks/android/o1/oneplus.md) · [O1 逐应用结果](benchmarks/android/o1/results.csv) · [O1 逐轮计时](benchmarks/android/o1/trials.csv)
+[REDMI K80 Ultra 明细](benchmarks/android/o1/redmi.md) · [vivo S15 Pro 明细](benchmarks/android/o1/vivo.md) · [一加 6T 明细](benchmarks/android/o1/oneplus.md) · [O1 逐应用结果](benchmarks/android/o1/results.csv) · [O1 逐轮计时](benchmarks/android/o1/trials.csv)
 
-#### O2 · 原签名包与 DEX/SO 免压缩模拟包
+#### O2 · 原签名包
 
-使用 [StorePack Android 0.8.0 AAR](android/demo/libs/storepack-android-0.8.0.aar) 在 vivo S15 Pro 和一加 6T 上完成 **14,400 次交错计时**。另对 O1 整包及 O1、O2 的三个分段接口做了 **3,200 次独立回归**。所有输出均与各自输入逐字节一致。
+两种输入均使用同一份 [Android SDK 0.8.0 AAR](android/demo/libs/storepack-android-0.8.0.aar)，各完成 **10,800 次交错计时**。
 
-| 输入 | 设备 | 缓存 | Zstd JNI | O2 文件 | O2 流式 |
-| --- | --- | --- | ---: | ---: | ---: |
-| 原签名包 | vivo S15 Pro | 冷读 | 236 | 1,099 | 2,034 |
-| 原签名包 | vivo S15 Pro | 热读 | 159 | 1,071 | 1,956 |
-| 原签名包 | 一加 6T | 冷读 | 410 | 1,487 | 2,879 |
-| 原签名包 | 一加 6T | 热读 | 251 | 1,365 | 2,702 |
-| DEX/SO 免压缩模拟包 | vivo S15 Pro | 冷读 | 390 | 214 | 422 |
-| DEX/SO 免压缩模拟包 | vivo S15 Pro | 热读 | 347 | 199 | 382 |
-| DEX/SO 免压缩模拟包 | 一加 6T | 冷读 | 706 | 490 | 789 |
-| DEX/SO 免压缩模拟包 | 一加 6T | 热读 | 465 | 282 | 581 |
+| 设备 | 缓存 | Zstd JNI | O2 文件 | 文件差值 | O2 流式 | 流式差值 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| REDMI K80 Ultra | 冷读 | 148.52 | 779.92 | +631.40 | 1,528.86 | +1,380.35 |
+| REDMI K80 Ultra | 热读 | 105.39 | 754.93 | +649.54 | 1,459.02 | +1,353.62 |
+| vivo S15 Pro | 冷读 | 236.32 | 1,099.02 | +862.70 | 2,034.40 | +1,798.08 |
+| vivo S15 Pro | 热读 | 159.47 | 1,070.52 | +911.05 | 1,955.80 | +1,796.33 |
+| 一加 6T | 冷读 | 410.31 | 1,486.81 | +1,076.50 | 2,879.22 | +2,468.91 |
+| 一加 6T | 热读 | 250.58 | 1,365.32 | +1,114.73 | 2,701.99 | +2,451.41 |
 
-**DEX 已免压缩的应用，建议优先使用 O2。** 本组模拟包同时将 DEX 和 SO 设为 ZIP STORED，可跳过这两类条目的 DEFLATE 重建。与同组 Zstd JNI 的冷读耗时相比，vivo S15 Pro 的文件还原耗时缩短 45.2%，流式还原耗时增加 8.2%。一加 6T 的文件还原耗时缩短 30.6%，流式还原耗时增加 11.8%。若只有 DEX 免压缩，仍需考虑 SO 的重建耗时。
+#### O2 · DEX/SO 免压缩模拟包
 
-[vivo S15 Pro 明细](benchmarks/android/vivo.md) · [一加 6T 明细](benchmarks/android/oneplus.md) · [O2 逐应用结果](benchmarks/android/results.csv) · [O2 逐轮计时](benchmarks/android/trials.csv)
+| 设备 | 缓存 | Zstd JNI | O2 文件 | 文件差值 | O2 流式 | 流式差值 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| REDMI K80 Ultra | 冷读 | 245.82 | 126.39 | -119.42 | 281.82 | +36.00 |
+| REDMI K80 Ultra | 热读 | 227.35 | 122.06 | -105.29 | 260.26 | +32.91 |
+| vivo S15 Pro | 冷读 | 390.04 | 213.60 | -176.45 | 422.02 | +31.97 |
+| vivo S15 Pro | 热读 | 347.16 | 199.30 | -147.85 | 381.77 | +34.61 |
+| 一加 6T | 冷读 | 706.00 | 489.76 | -216.24 | 789.37 | +83.37 |
+| 一加 6T | 热读 | 464.63 | 281.76 | -182.88 | 580.63 | +115.99 |
+
+**DEX 已免压缩的应用，建议优先使用 O2。** 本组模拟包同时将 DEX 和 SO 设为 ZIP STORED，可跳过这两类条目的 DEFLATE 重建。与同组 Zstd JNI 的冷读耗时相比，REDMI K80 Ultra 的文件还原耗时缩短 48.6%，流式还原耗时增加 14.6%。vivo S15 Pro 的文件还原耗时缩短 45.2%，流式还原耗时增加 8.2%。一加 6T 的文件还原耗时缩短 30.6%，流式还原耗时增加 11.8%。若只有 DEX 免压缩，仍需考虑 SO 的重建耗时。
+
+[REDMI K80 Ultra 明细](benchmarks/android/redmi.md) · [vivo S15 Pro 明细](benchmarks/android/vivo.md) · [一加 6T 明细](benchmarks/android/oneplus.md) · [O2 逐应用结果](benchmarks/android/results.csv) · [O2 逐轮计时](benchmarks/android/trials.csv)
 
 文件接口 `restoreFile` 并行写入目标偏移，流式接口 `restore` 按原顺序写出。两者均使用 4 个工作线程。Zstd JNI 单线程解码单帧文件。计时包含本地打开、还原、写入和关闭，不含下载、预置缓存、强制刷盘、比对和安装。[测试方法与数据](benchmarks/android/)
 

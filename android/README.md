@@ -7,7 +7,7 @@
 同一个 AAR 支持 O1、[O2](../docs/o2.md) 和分段还原。服务端通过 [v0.8.0 CLI](https://github.com/zzjzzj1/storepack-apk/releases/tag/v0.8.0) 选择模式，解码器自动识别每个帧的处理方式，无需在 Java 层传入 `-O2`。
 
 - **O1 适合保留现有下载链路的商店。** 下载器照常完成整包下载和断点续传，在安装前用 `restoreFile` 生成 APK，或用 `restore` 直接写入安装会话。
-- **DEX 已免压缩的应用建议直接使用 O2。** 如果 SO 也以 ZIP STORED 保存，整包下载完成后优先用 [`restoreFile`](#4-restorefile-还原到本地-apk)。在 [100 款 DEX/SO 免压缩模拟包的双机测试](../README.md#真机基准)中，多线程文件还原可以比单线程 Zstd JNI 更快。顺序输出和分片接口的耗时需分别评估。
+- **DEX 已免压缩的应用建议直接使用 O2。** 如果 SO 也以 ZIP STORED 保存，整包下载完成后优先用 [`restoreFile`](#4-restorefile-还原到本地-apk)。在 [100 款 DEX/SO 免压缩模拟包的真机测试](../README.md#真机基准)中，多线程文件还原可以比单线程 Zstd JNI 更快。顺序输出和分片接口的耗时需分别评估。
 - **O2 需要重建压缩流时，推荐分片下载，边下载边还原。** 服务端用 [`split`](../README.md#服务端分片下载) 生成独立分片。下载器将每片的 HTTP 响应流交给 [`restoreSegment(input, workingApk, part.apkOffset)`](#分段还原)，让传输和解码同时进行。各片可乱序完成，中断后只需重试失败的分片。
 
 **StorePack 提供两个整包接口和三个分段接口**，都需要在工作线程同步调用，成功时返回本次写出的 APK 字节数。
