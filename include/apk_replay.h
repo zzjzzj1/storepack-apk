@@ -17,7 +17,8 @@ int apk_replay_restore(const uint8_t *wire, size_t wire_size,
    count, a negative value on failure, or (for read) zero at EOF. Short reads
    and writes are supported. Consume/publish the completed APK on success.
    ZZJZZH01 archives require no scratch file. buffer_budget limits in-flight I/O buffers
-   in bytes (minimum 25 MiB, zero selects the 40 MiB default).
+   in bytes (minimum 25 MiB). Zero selects 40 MiB until the first structured
+   O2 frame, then 100 MiB for the rest of this restore.
    A smaller nonzero budget returns an error. threads=0 selects four workers.
    output_size is assigned on success. */
 typedef ptrdiff_t (*apk_replay_read_fn)(void *ctx, uint8_t *buf, size_t size);

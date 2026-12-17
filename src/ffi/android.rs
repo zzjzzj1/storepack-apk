@@ -117,7 +117,7 @@ fn publish_on_legacy_storage(e: tempfile::PersistError, dst: &Path) -> io::Resul
     let reservation = OpenOptions::new()
         .write(true)
         .create_new(true)
-        .mode(0)
+        .mode(0o0)
         .open(dst)?;
     if let Err(failure) = e.file.persist(dst) {
         // Never remove an unrelated path on a failed rename.
@@ -151,6 +151,39 @@ unsafe extern "C" fn storepack_sdk_stream(
             CallbackWriter(write, ctx),
             native_limit(limit),
         )
+    };
+    unsafe { run(error, capacity, restore) }
+}
+
+// SAFETY: the shim passes either a valid source path or a null pointer and a
+// live read callback. The destination path, callback context and error buffer
+// live for this synchronous call only. No Java callback runs on a worker.
+#[no_mangle]
+unsafe extern "C" fn storepack_sdk_segment(
+    src: *const c_char,
+    dst: *const c_char,
+    read: ReadFn,
+    ctx: *mut c_void,
+    apk_offset: u64,
+    limit: u64,
+    threads: u32,
+    budget: u64,
+    error: *mut c_char,
+    capacity: usize,
+) -> i64 {
+    let restore = || {
+        let dst = Path::new(OsStr::from_bytes(unsafe { CStr::from_ptr(dst) }.to_bytes()));
+        // The download manager owns this file. Never create, truncate, rename
+        // or unlink it, even when another segment fails at the same time.
+        let output = File::options().write(true).open(dst)?;
+        let codec = client_codec(threads, native_limit(budget))?;
+        let limit = native_limit(limit);
+        if src.is_null() {
+            codec.restore_stream_segment(CallbackReader(read, ctx), &output, apk_offset, limit)
+        } else {
+            let path = OsStr::from_bytes(unsafe { CStr::from_ptr(src) }.to_bytes());
+            codec.restore_file_segment(&File::open(path)?, &output, apk_offset, limit)
+        }
     };
     unsafe { run(error, capacity, restore) }
 }

@@ -8,21 +8,27 @@ fn deflate(bytes: &[u8], level: u32) -> Vec<u8> {
     enc.finish().unwrap()
 }
 
+#[path = "roundtrip/o2.rs"]
+mod o2;
+#[path = "roundtrip/split.rs"]
+mod split;
+
 fn packets(wire: &[u8]) -> Vec<(u8, usize, &[u8])> {
     assert_eq!(&wire[..8], b"ZZJZZH01");
     let mut bytes = &wire[16..];
     let mut frames = Vec::new();
     while !bytes.is_empty() {
         let mode = bytes[0];
-        let (header, size, length) = if mode == 68 {
+        let (header, size, length) = if matches!(mode, 68 | 71) {
+            let header = if mode == 68 { 17 } else { 25 };
             (
-                17,
+                header,
                 u64::from_le_bytes(bytes[1..9].try_into().unwrap()) as usize,
-                u64::from_le_bytes(bytes[9..17].try_into().unwrap()) as usize,
+                u64::from_le_bytes(bytes[header - 8..header].try_into().unwrap()) as usize,
             )
         } else {
             (
-                13,
+                if mode == 70 { 21 } else { 13 },
                 u32::from_le_bytes(bytes[1..5].try_into().unwrap()) as usize,
                 u32::from_le_bytes(bytes[9..13].try_into().unwrap()) as usize,
             )
@@ -41,19 +47,24 @@ fn packets(wire: &[u8]) -> Vec<(u8, usize, &[u8])> {
 // ZIP fixture with descriptors, alignment bytes, duplicated names, an opaque
 // signing-block-sized gap and a comment containing the EOCD signature.
 fn zip(entries: &[(u16, &[u8], u32)]) -> Vec<u8> {
+    zip_named(entries, &[])
+}
+fn zip_named(entries: &[(u16, &[u8], u32)], names: &[&[u8]]) -> Vec<u8> {
     let mut records = Vec::new();
     let mut out = Vec::new();
-    for &(method, bytes, expanded) in entries {
+    for (index, &(method, bytes, expanded)) in entries.iter().enumerate() {
+        let name = names.get(index).copied().unwrap_or(b"x");
         let off = out.len() as u32;
         let mut h = [0u8; 30];
         h[..4].copy_from_slice(b"PK\x03\x04");
         h[4] = 20;
         h[6] = 8;
         h[8..10].copy_from_slice(&method.to_le_bytes());
-        h[26] = 1;
+        h[26..28].copy_from_slice(&(name.len() as u16).to_le_bytes());
         h[28] = 4;
         out.extend(h);
-        out.extend(b"x\xfe\xca\x00\x00");
+        out.extend(name);
+        out.extend(b"\xfe\xca\x00\x00");
         out.extend(bytes);
         out.extend(b"PK\x07\x08");
         out.extend(0u32.to_le_bytes());
@@ -67,10 +78,10 @@ fn zip(entries: &[(u16, &[u8], u32)]) -> Vec<u8> {
         c[10..12].copy_from_slice(&method.to_le_bytes());
         c[20..24].copy_from_slice(&(bytes.len() as u32).to_le_bytes());
         c[24..28].copy_from_slice(&expanded.to_le_bytes());
-        c[28] = 1;
+        c[28..30].copy_from_slice(&(name.len() as u16).to_le_bytes());
         c[42..46].copy_from_slice(&off.to_le_bytes());
         records.extend(c);
-        records.push(b'x');
+        records.extend(name);
     }
     out.extend([0x5b; 207]);
     let start = out.len() as u32;

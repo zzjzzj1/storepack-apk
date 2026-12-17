@@ -1,10 +1,12 @@
-//! The server decodes DEFLATE symbols, never copying a byte from the LZ window.
+//! O1 decodes only DEFLATE symbols. O2 can also trace the plaintext for selected entries.
 //! The client emits canonical Huffman codes from the original tables.
 use crate::bytes::{invalid, var, Bits, Cursor, Result, Writer};
 use crate::huffman::{fixed, fixed_lookups, Book, Code, Lookup, Trees};
 use crate::tokens::{Distances, Literals, Sequences};
 use std::ops::Range;
 use std::sync::LazyLock;
+
+pub(crate) mod predict;
 
 #[derive(Clone, Default)]
 pub(crate) struct Columns {
@@ -216,16 +218,53 @@ pub(crate) struct Fragment {
 /// Cut only after a complete original block. The next fragment owns the byte
 /// shared by two unaligned blocks and records its already-determined low bits.
 pub(crate) fn fragments(raw: &[u8], expected: u64, target: usize) -> Result<Vec<Fragment>> {
+    parse::<false>(raw, expected, target, &mut predict::Trace::default())
+}
+
+#[derive(Default)]
+struct Cuts {
+    parts: Vec<Fragment>,
+    start: usize,
+    plain_start: u64,
+    blocks: u32,
+}
+
+impl Cuts {
+    fn cut(&mut self, raw: &[u8], c: &mut Columns, at: usize, produced: u64, last: bool) {
+        let bits = self.start % 8;
+        let prefix = (1u8 << bits) | (raw[self.start / 8] & ((1u8 << bits) - 1));
+        self.parts.push(Fragment {
+            range: self.start / 8..at / 8,
+            columns: std::mem::take(c),
+            blocks: self.blocks,
+            prefix,
+            phase: (self.plain_start & 7) as u8,
+            continuation: self.start != 0,
+            whole: self.start == 0 && last,
+        });
+        self.start = at;
+        self.plain_start = produced;
+        self.blocks = 0;
+    }
+}
+
+// Keep O1's original block boundaries. For O2 the same parser can also cut
+// between tokens of one very large block. Only the enclosing block's table
+// is repeated, and its bit representation is emitted by the first part only.
+fn parse<const FULL: bool>(
+    raw: &[u8],
+    expected: u64,
+    target: usize,
+    trace: &mut predict::Trace,
+) -> Result<Vec<Fragment>> {
     let mut r = Bits::new(raw);
     let mut produced = 0u64;
-    let mut parts = Vec::new();
-    let mut start = 0usize;
-    let mut phase = 0u8;
-    let mut blocks = 0u32;
+    let mut cuts = Cuts::default();
     let mut c = Columns::default();
     loop {
         let op = r.read(3)? as u8;
         let kind = op >> 1;
+        let mut head = c.headers.len();
         c.headers.push(op);
         if kind == 0 {
             c.headers.push(r.padding()?);
@@ -234,8 +273,13 @@ pub(crate) fn fragments(raw: &[u8], expected: u64, target: usize) -> Result<Vec<
                 return Err(invalid("stored block length mismatch"));
             }
             c.headers.extend(len.to_le_bytes());
-            c.literals.extend_from_slice(r.bytes(len as usize)?);
-            c.positions.resize(c.literals.len(), 8);
+            let bytes = r.bytes(len as usize)?;
+            if FULL {
+                trace.plain.extend_from_slice(bytes);
+            } else {
+                c.literals.extend_from_slice(bytes);
+                c.positions.resize(c.literals.len(), 8);
+            }
             produced += u64::from(len);
         } else {
             let dynamic;
@@ -253,8 +297,12 @@ pub(crate) fn fragments(raw: &[u8], expected: u64, target: usize) -> Result<Vec<
                 let sym = tables.ll.read(&mut r)?;
                 match sym {
                     0..=255 => {
-                        c.literals.push(sym as u8);
-                        c.positions.push((produced & 7) as u8);
+                        if FULL {
+                            trace.plain.push(sym as u8);
+                        } else {
+                            c.literals.push(sym as u8);
+                            c.positions.push((produced & 7) as u8);
+                        }
                         run += 1;
                         produced += 1;
                     }
@@ -274,43 +322,63 @@ pub(crate) fn fragments(raw: &[u8], expected: u64, target: usize) -> Result<Vec<
                         if u64::from(dist) > produced {
                             return Err(invalid("DEFLATE distance before start"));
                         }
-                        var(&mut c.runs, run);
+                        if FULL {
+                            trace.record(run, len, dist, sym == 284 && len == 258);
+                        } else {
+                            var(&mut c.runs, run);
+                            c.lengths.push((len - 3) as u8);
+                            if len == 258 {
+                                c.lengths.push(u8::from(sym == 284));
+                            }
+                            var(&mut c.distances, u32::from(dist - 1));
+                        }
                         run = 0;
                         matches += 1;
-                        c.lengths.push((len - 3) as u8);
-                        if len == 258 {
-                            c.lengths.push(u8::from(sym == 284));
-                        }
-                        var(&mut c.distances, u32::from(dist - 1));
                         produced += u64::from(len);
                     }
                     _ => return Err(invalid("reserved literal/length code")),
                 }
+                if FULL {
+                    if produced > expected {
+                        return Err(invalid("DEFLATE exceeds declared size"));
+                    }
+                    if produced - cuts.plain_start >= target as u64
+                        || r.position() / 8 - cuts.start / 8 >= target
+                    {
+                        // Keep the next piece even when only the EOB is left.
+                        // A short last word is completed by the following fragment.
+                        let mut resume = c.headers[head..].to_vec();
+                        resume[0] = op | predict::RESUME;
+                        c.headers[head] |= predict::MORE;
+                        var(&mut c.headers, matches);
+                        var(&mut c.headers, run);
+                        cuts.blocks += 1;
+                        cuts.cut(raw, &mut c, r.position(), produced, false);
+                        trace.cut();
+                        c.headers = resume;
+                        head = 0;
+                        matches = 0;
+                        run = 0;
+                    }
+                }
             }
         }
-        blocks = blocks
+        cuts.blocks = cuts
+            .blocks
             .checked_add(1)
             .ok_or_else(|| invalid("too many blocks"))?;
         let last = op & 1 != 0;
         if last {
             c.headers.push(r.padding()?);
         }
-        let end = r.position() / 8;
-        if last || end - start / 8 >= target {
-            let bits = start % 8;
-            let prefix = (1u8 << bits) | (raw[start / 8] & ((1u8 << bits) - 1));
-            parts.push(Fragment {
-                range: start / 8..end,
-                columns: std::mem::take(&mut c),
-                blocks,
-                prefix,
-                phase,
-                continuation: start != 0,
-                whole: start == 0 && last,
-            });
-            start = r.position();
-            phase = (produced & 7) as u8;
-            blocks = 0;
+        if last
+            || r.position() / 8 - cuts.start / 8 >= target
+            || (FULL && produced - cuts.plain_start >= target as u64)
+        {
+            cuts.cut(raw, &mut c, r.position(), produced, last);
+            if FULL {
+                trace.cut();
+            }
         }
         if last {
             break;
@@ -319,28 +387,35 @@ pub(crate) fn fragments(raw: &[u8], expected: u64, target: usize) -> Result<Vec<
     if !r.at_end() || produced != expected {
         return Err(invalid("entry sizes do not match DEFLATE stream"));
     }
-    Ok(parts)
+    Ok(cuts.parts)
 }
 
-// A length uses up to 15 Huffman bits and five extra bits. A zero width
-// marks a symbol absent from this block's tree, checked only if referenced.
+// The low byte holds the width (zero for a missing symbol). Up to 15 code
+// bits and 5 extra bits fit above it. Read both with one table load.
 #[derive(Clone, Copy)]
-struct EncodedLength {
-    bits: u32,
-    width: u8,
+struct EncodedLength(u32);
+
+impl EncodedLength {
+    #[inline]
+    fn bits(self) -> u32 {
+        self.0 >> 8
+    }
+    #[inline]
+    fn width(self) -> u8 {
+        self.0 as u8
+    }
 }
 
 #[inline]
 fn encode_length(ll: &Book<288>, length: LengthCode) -> EncodedLength {
     let code = ll.0[usize::from(length.symbol)];
-    EncodedLength {
-        bits: u32::from(code.bits) | (u32::from(length.extra) << code.len),
-        width: if code.len == 0 {
-            0
-        } else {
-            code.len + length.width
-        },
-    }
+    let bits = u32::from(code.bits) | (u32::from(length.extra) << code.len);
+    let width = if code.len == 0 {
+        0
+    } else {
+        code.len + length.width
+    };
+    EncodedLength((bits << 8) | u32::from(width))
 }
 
 type LengthTable = [EncodedLength; LENGTH_CODES.len()];
@@ -348,6 +423,33 @@ static FIXED_LENGTHS: LazyLock<LengthTable> = LazyLock::new(|| length_table(&fix
 
 fn length_table(ll: &Book<288>) -> LengthTable {
     LENGTH_CODES.map(|length| encode_length(ll, length))
+}
+
+// Like libdeflate's full length codewords, each entry already contains
+// the extra bits. Both replay modes also preserve DEFLATE's second 258.
+#[inline]
+fn block_lengths<'a>(
+    ll: &Book<288>,
+    is_fixed: bool,
+    matches: u32,
+    storage: &'a mut Option<LengthTable>,
+) -> Option<&'a LengthTable> {
+    if is_fixed {
+        Some(&FIXED_LENGTHS)
+    } else if (matches as usize) < LENGTH_CODES.len() {
+        // Small blocks cost less to encode on demand than to tabulate.
+        None
+    } else {
+        Some(storage.insert(length_table(ll)))
+    }
+}
+
+#[inline(always)]
+fn match_length(ll: &Book<288>, lengths: Option<&LengthTable>, index: usize) -> EncodedLength {
+    match lengths {
+        Some(table) => table[index],
+        None => encode_length(ll, LENGTH_CODES[index]),
+    }
 }
 
 // Codes are already in emission order. Build two independent pairs of at
@@ -368,6 +470,18 @@ fn write_four_literals(w: &mut Writer<'_>, ll: &Book<288>, [a, b, c, d]: [u8; 4]
 }
 
 #[inline]
+fn write_literals(w: &mut Writer<'_>, ll: &Book<288>, bytes: &[u8]) -> Result<()> {
+    let (groups, tail) = bytes.as_chunks::<4>();
+    for &group in groups {
+        write_four_literals(w, ll, group)?;
+    }
+    for &literal in tail {
+        ll.write(w, usize::from(literal))?;
+    }
+    Ok(())
+}
+
+#[inline]
 fn write_run(
     literals: &mut Literals<'_>,
     w: &mut Writer<'_>,
@@ -377,13 +491,7 @@ fn write_run(
 ) -> Result<()> {
     let n = count as usize;
     if literals.mask == 0 {
-        let (groups, tail) = literals.contiguous(n)?.as_chunks::<4>();
-        for &group in groups {
-            write_four_literals(w, ll, group)?;
-        }
-        for &literal in tail {
-            ll.write(w, usize::from(literal))?;
-        }
+        write_literals(w, ll, literals.contiguous(n)?)?;
     } else {
         let mut pos = position as usize;
         for _ in 0..n / 4 {
@@ -417,68 +525,78 @@ fn distance_parts(d: u32) -> (usize, u8, u32) {
     (slot as usize, width as u8, extra)
 }
 
+#[inline(always)]
+fn match_bits(trees: &Trees, length: EncodedLength, distance_minus_one: u32) -> Result<(u64, u8)> {
+    let (slot, extra_width, extra) = distance_parts(distance_minus_one);
+    let distance = trees.dd.0[slot];
+    if length.width() == 0 || distance.len == 0 {
+        return Err(invalid("match absent from Huffman tree"));
+    }
+    let distance_bits = u64::from(distance.bits) | (u64::from(extra) << distance.len);
+    let pair = u64::from(length.bits()) | (distance_bits << length.width());
+    Ok((pair, length.width() + distance.len + extra_width))
+}
+
 #[inline]
-fn write_matches(
+fn write_matches<'a>(
     c: &mut Readers<'_>,
-    w: &mut Writer<'_>,
+    mut w: Writer<'a>,
     trees: &Trees,
     lengths: Option<&LengthTable>,
     matches: u32,
     mut produced: u64,
-) -> Result<u64> {
-    let mut emit = |distance_minus_one: u32| -> Result<()> {
-        let (run, delta, alt) = c.sequences.next()?;
-        // Only the last literal is fused with the match. For two literals
-        // write the first directly, avoiding a one-byte run and its loop.
-        if run == 2 {
-            let byte = c.literals.byte_at(produced as usize)?;
-            trees.ll.write(w, usize::from(byte))?;
-            produced += 1;
-        } else if run > 2 {
-            write_run(&mut c.literals, w, &trees.ll, run - 1, produced)?;
-            produced += u64::from(run - 1);
-        }
-        let literal = if run == 0 {
-            Code::default()
+) -> Result<(u64, Writer<'a>)> {
+    // Use the same inner loop for full batches and the last 1..7 matches.
+    // This keeps the bit writer in the loop instead of calling it per token.
+    let mut remaining = matches as usize;
+    while remaining != 0 {
+        let count = remaining.min(8);
+        let distances = if count == 8 {
+            c.distances.next_eight()?
         } else {
-            let byte = c.literals.byte_at(produced as usize)?;
-            produced += 1;
-            trees.ll.code(usize::from(byte))?
+            let mut batch = [0; 8];
+            for distance in &mut batch[..count] {
+                *distance = c.distances.next()?;
+            }
+            batch
         };
-        if alt > 1 {
-            return Err(invalid("invalid length-258 variant"));
+        for &distance_minus_one in &distances[..count] {
+            let (run, delta, alt) = c.sequences.next()?;
+            // Only the last literal is fused with the match. For two literals
+            // write the first directly, avoiding a one-byte run and its loop.
+            if run == 2 {
+                let byte = c.literals.byte_at(produced as usize)?;
+                trees.ll.write(&mut w, usize::from(byte))?;
+                produced += 1;
+            } else if run > 2 {
+                write_run(&mut c.literals, &mut w, &trees.ll, run - 1, produced)?;
+                produced += u64::from(run - 1);
+            }
+            let literal = if run == 0 {
+                Code::default()
+            } else {
+                let byte = c.literals.byte_at(produced as usize)?;
+                produced += 1;
+                trees.ll.code(usize::from(byte))?
+            };
+            if alt > 1 {
+                return Err(invalid("invalid length-258 variant"));
+            }
+            let index = usize::from(delta) + usize::from(alt);
+            let length = match_length(&trees.ll, lengths, index);
+            if distance_minus_one >= 32768 || u64::from(distance_minus_one) >= produced {
+                return Err(invalid("invalid replay distance"));
+            }
+            let (pair, width) = match_bits(trees, length, distance_minus_one)?;
+            w.put_wide(
+                u64::from(literal.bits) | (pair << literal.len),
+                literal.len + width,
+            )?;
+            produced += u64::from(delta) + 3;
         }
-        let index = usize::from(delta) + usize::from(alt);
-        let length = match lengths {
-            Some(table) => table[index],
-            None => encode_length(&trees.ll, LENGTH_CODES[index]),
-        };
-        if distance_minus_one >= 32768 || u64::from(distance_minus_one) >= produced {
-            return Err(invalid("invalid replay distance"));
-        }
-        let (slot, extra_width, extra) = distance_parts(distance_minus_one);
-        let distance = trees.dd.0[slot];
-        if length.width == 0 || distance.len == 0 {
-            return Err(invalid("match absent from Huffman tree"));
-        }
-        let distance_bits = u64::from(distance.bits) | (u64::from(extra) << distance.len);
-        let pair = u64::from(length.bits) | (distance_bits << length.width);
-        w.put_wide(
-            u64::from(literal.bits) | (pair << literal.len),
-            literal.len + length.width + distance.len + extra_width,
-        )?;
-        produced += u64::from(delta) + 3;
-        Ok(())
-    };
-    for _ in 0..matches / 8 {
-        for distance in c.distances.next_eight()? {
-            emit(distance)?;
-        }
+        remaining -= count;
     }
-    for _ in 0..matches % 8 {
-        emit(c.distances.next()?)?;
-    }
-    Ok(produced)
+    Ok((produced, w))
 }
 
 pub(crate) fn replay(
@@ -526,18 +644,9 @@ pub(crate) fn replay(
             let matches = c.headers.var()?;
             let tail = c.headers.var()?;
             if matches != 0 {
-                let dynamic_lengths;
-                let lengths = if is_fixed {
-                    Some(&*FIXED_LENGTHS)
-                } else if (matches as usize) < LENGTH_CODES.len() {
-                    // A small block can encode every match with less work
-                    // than preparing all 257 possible lengths.
-                    None
-                } else {
-                    dynamic_lengths = length_table(&trees.ll);
-                    Some(&dynamic_lengths)
-                };
-                produced = write_matches(c, &mut w, trees, lengths, matches, produced)?;
+                let mut storage = None;
+                let lengths = block_lengths(&trees.ll, is_fixed, matches, &mut storage);
+                (produced, w) = write_matches(c, w, trees, lengths, matches, produced)?;
             }
             write_run(&mut c.literals, &mut w, &trees.ll, tail, produced)?;
             produced += u64::from(tail);
@@ -580,6 +689,69 @@ mod tests {
             for extra in 0..1u32 << width {
                 let distance = u32::from(base) + extra;
                 assert_eq!(distance_parts(distance - 1), (slot, width, extra));
+            }
+        }
+    }
+
+    #[test]
+    fn packed_lengths_include_all_extra_bits_and_the_other_258() {
+        let book = Book::<288>::from_lengths(&[15; 288]).unwrap();
+        let table = length_table(&book);
+        for (i, &entry) in table.iter().enumerate() {
+            let len = 3 + i.min(255) as u16;
+            let slot = if i == 256 {
+                27 // Symbol 284, length 227 plus 31.
+            } else {
+                LBASE.partition_point(|&base| base <= len) - 1
+            };
+            let code = book.code(257 + slot).unwrap();
+            let extra = u32::from(len - LBASE[slot]);
+            assert_eq!(entry.bits(), u32::from(code.bits) | (extra << code.len));
+            assert_eq!(entry.width(), code.len + LEXTRA[slot]);
+        }
+        let absent = Book::<288>::from_lengths(&[]).unwrap();
+        assert!(length_table(&absent).iter().all(|c| c.width() == 0));
+    }
+
+    #[test]
+    fn match_batches_preserve_order_and_every_tail_length() {
+        // A fixed block with alternating distances 1 and 257+i. Each match
+        // expands to 258 bytes, so the longer distances are valid after i=0.
+        // Write each symbol separately to check the fused replay loop.
+        let trees = fixed();
+        for n in 0..=24usize {
+            let bits = 3 + n * (8 + 8 + 5) + (n / 2) * 7 + 7;
+            let mut raw = vec![0; bits.div_ceil(8)];
+            let mut w = Writer::new(&mut raw);
+            w.put(3, 3).unwrap();
+            for i in 0..n {
+                trees.ll.write(&mut w, 65 + i).unwrap();
+                trees.ll.write(&mut w, 285).unwrap();
+                if i % 2 == 0 {
+                    trees.dd.write(&mut w, 0).unwrap();
+                } else {
+                    trees.dd.write(&mut w, 16).unwrap();
+                    w.put(i as u32, 7).unwrap();
+                }
+            }
+            trees.ll.write(&mut w, 256).unwrap();
+            w.pad(0).unwrap();
+            w.finish().unwrap();
+
+            let parts = fragments(&raw, (259 * n) as u64, usize::MAX).unwrap();
+            let c = &parts[0].columns;
+            let [split, dictionary] = crate::tokens::pack_distances(&c.distances).unwrap();
+            for (mode, data) in [(0, &c.distances), (1, &split), (2, &dictionary)] {
+                let mut readers = Readers {
+                    headers: Cursor(&c.headers),
+                    sequences: Sequences::new(&c.runs, &c.lengths, 0).unwrap(),
+                    distances: Distances::new(data, mode).unwrap(),
+                    literals: Literals::new(&c.literals, 0).unwrap(),
+                };
+                let mut out = vec![0; raw.len()];
+                replay(&mut readers, &mut out, None, 1, false, 0).unwrap();
+                assert_eq!(out, raw, "matches={n}, distance mode={mode}");
+                assert!(readers.distances.empty() && readers.sequences.empty());
             }
         }
     }

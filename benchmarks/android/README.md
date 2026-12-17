@@ -1,61 +1,98 @@
-# Android SDK 双机基准
+# Android SDK 真机基准
 
-[双机汇总](../../README.md#真机基准) · [下载量](sizes.md) · [REDMI K80 Ultra](redmi.md) · [一加 6T](oneplus.md) · [结果 CSV](results.csv) · [逐轮数据](trials.csv)
+[汇总](../../README.md#真机基准) · [下载大小](sizes.md) · [O1 计时](o1/results.csv) · [O2 计时](results.csv)
 
-我们在两台 Android 手机上测试了 **100 款主流应用**。每款应用选取一个版本的签名 base APK，分别制作一个 Zstd 文件和一个 APKR 文件。两台设备使用相同的输入。下载量按每款应用分发一次统计，不含拆分包和应用内下载的资源。
+对同一批 **100 款主流应用**，分别比较 O1、O2 和直接 Zstd 19 的下载量。两套耗时数据来自独立的交错测试，每套都使用自己的 Zstd JNI 对照。按各自的机型、输入和缓存状态比较。
 
-每台设备完成 3,600 次还原。三种方法的输出均在手机上与原 APK 逐字节比较，**7,200 次全部一致**。
+| 计时组 | 输入 | SDK 与测试来源 | 设备明细 | 计时次数 |
+| --- | --- | --- | --- | ---: |
+| O1 | 原签名包 | [Android SDK 0.7.1](https://github.com/zzjzzj1/storepack-apk/tree/48ca646e49557e567c39f21fe70ad8f90bcb4d46/benchmarks/android) | [REDMI K80 Ultra](o1/redmi.md)、[一加 6T](o1/oneplus.md) | 7,200 |
+| O2 | 原签名包、免压缩模拟包 | [Android SDK 0.8.0](run.json) | [vivo S15 Pro](vivo.md)、[一加 6T](oneplus.md) | 14,400 |
 
-| 性能档位 | 机型 | 处理器 | 系统 | ABI |
+O1 的[输入清单](o1/cases.csv)与[两组输入清单](cases.csv)中原签名 APK、Zstd 和 O1 产物的大小及 SHA-256 逐一相符。O1 免压缩模拟包只展示下载量。
+
+| 设备 | 型号 | 处理器 | 系统 | 运行环境 |
 | --- | --- | --- | --- | --- |
-| 高端机 | REDMI K80 Ultra | MT6991 | Android 17 | arm64-v8a |
-| 低端机 | 一加 6T | 骁龙 845（SDM845） | Android 10 | arm64-v8a |
+| REDMI K80 Ultra | 25060RK16C | MT6991 | Android 17 | 64 位 ART |
+| [vivo S15 Pro](https://www.vivo.com.cn/vivo/param/s15pro) | V2207A | 天玑 8100 | Android 14 | 64 位 ART |
+| [一加 6T](https://www.oneplus.com/global/6t/specs) | ONEPLUS A6010 | 骁龙 845 | Android 10 | 64 位 ART |
 
-档位按本次还原任务的实测处理能力划分，结果仅代表这两台设备。
+### 两种输入如何配对
 
-## 对比方法
+- **原签名包**（`original`）使用开发者提供的 base APK。原本采用 DEFLATE 的代码条目和已经采用 STORED 的代码条目均保持原状。
+- **免压缩模拟包**（`stored`）将所有后缀为 `.dex` 或 `.so` 的 DEFLATE 条目展开，改用 ZIP STORED。保留条目顺序、其他条目的原始负载和间隙，更新必要的 ZIP 头、数据描述符和目录偏移。模拟包没有重新签名或对齐，不能作为可安装样本。生成逻辑见 [store_code.py](store_code.py)。
+- 对两种输入分别制作 O1、O2 和直接 Zstd 19 压缩包。每次还原都与**产生该压缩包的输入文件**逐字节比较。两种输入的输出大小不同，因此只在组内计算下载降幅和相对耗时。
 
-| 方法 | 输入 | 客户端入口 | 输出 |
-| --- | --- | --- | --- |
-| Zstd JNI 1.5.7-12 | 整个 APK 直接压缩为单帧 Zstd | `ZstdInputStreamNoFinalizer`，单线程解码 | 通过 128 KiB 数组顺序写入文件 |
-| StorePack 文件 | APKR | `restoreFile(File, File)` | 并行写入新 APK 的目标偏移，成功后发布文件 |
-| StorePack 流式 | 同一份 APKR | `restore(InputStream, OutputStream)` | 从本地文件流读取，按 APK 原始顺序写入文件流 |
+下载量按每个 base APK 分发一次统计，不包含额外的 split APK、网络协议开销、下载分片清单和应用内资源。
 
-服务端使用 Zstd 1.5.7，压缩级别为 19。直接 Zstd 使用单帧、8 MiB 窗口和内容校验。StorePack 启用大 STORED 条目分块。两个 StorePack 接口均使用正式发布的 [Android 0.7.1 AAR](../../android/demo/libs/storepack-android-0.7.1.aar)，配置 4 个工作线程、40 MiB 在途分包预算。
+## 测量方法
 
-## 计时和校验
+服务端使用 Zstd 1.5.7，级别为 19。直接 Zstd 采用带内容校验的单帧，窗口上限 8 MiB。StorePack 使用 `--level 19 --chunk-stored true`。Android 侧各自对照 [zstd-jni](https://github.com/luben/zstd-jni) 1.5.7-12。
 
-每次还原都在手机上的独立 64 位 ART 进程内执行。[测试驱动](BenchDriver.java) 调用 Demo 的 [Benchmark.run()](../../android/demo/src/main/java/io/github/zzjzzj1/storepack/demo/Benchmark.java)，直接记录 `runOnce()` 返回的耗时。每个进程只测一种方法，输出写入手机本地文件。
+| 对照项 | 客户端调用 | 输出 |
+| --- | --- | --- |
+| Zstd JNI | `ZstdInputStreamNoFinalizer` 单线程解码，用 128 KiB 数组传输 | 顺序写入本地文件 |
+| O1 / O2 文件 | `StorePack.restoreFile(File, File)` | 并行定位写入新 APK，成功后交付 |
+| O1 / O2 流式 | `StorePack.restore(InputStream, OutputStream)` | 从本地文件输入流读取，按序写入文件输出流 |
 
-- **顺序**　每款应用冷读和热读各测 6 轮。每轮交错运行三种方法，同一缓存状态下六种排列各用一次。每种方法各有两次排第一、第二和第三。冷读与热读交替先测。
-- **缓存**　识别输入格式后，在计时前准备目标文件的页缓存。冷读回收目标文件的缓存页，热读预读整个文件。使用 `mincore` 检查所有输入页，冷读要求驻留页为零，热读要求全部驻留。两台设备的页大小均为 4 KiB。该条件只描述文件页缓存。
-- **耗时**　计时从调用还原方法或打开文件开始，至还原完成且文件关闭。包含首次调用时的原生库加载，不含进程启动、输入传输、缓存准备、强制刷盘、结果校验和系统安装。
-- **正确性**　每台设备核对全部 300 份输入文件的 SHA-256。每次还原后先检查输出长度，再在独立进程中逐字节比对完整 APK。
-- **峰值 RSS**　通过 `getrusage(RUSAGE_SELF)` 读取整个进程的常驻内存峰值。包括 ART、Java 堆、原生库、线程栈和缓冲区。40 MiB 预算只适用于 StorePack 的在途分包缓冲。
+StorePack 两个接口均使用 4 个工作线程。O1 计时组采用 40 MiB 分包预算。O2 计时组采用自动分包预算，每次调用从 40 MiB 开始，遇到首个结构化分包后提高到 100 MiB。预算只约束同时在途的分包缓冲。
+
+每组的两台设备对各自输入进行**冷读、热读各 6 轮**测试。每轮交错运行三种方法，同一缓存状态下六种排列各出现一次，每种方法在第一、第二和第三位各出现两次。O2 两种输入穿插测试，同一轮里冷读和热读的执行顺序相反。
+
+**每次计时都使用独立的 ART 进程**。在手机上用 `app_process64` 启动[驱动](BenchDriver.java)，调用 Demo 的 [Benchmark](../../android/demo/src/main/java/io/github/zzjzzj1/storepack/demo/Benchmark.java)。每个进程只测一次，不预热解码器。计时包含还原路径上的原生库加载、文件打开、解码、写入和关闭。进程启动、传输输入、准备缓存、结果比对及系统安装不计时，不强制刷盘。
+
+**冷读和热读只描述输入文件的页缓存**。识别输入格式后、计时前，冷读使用 `POSIX_FADV_DONTNEED`，热读预读整个输入。两台手机的页大小均为 4 KiB。`mincore` 必须确认冷读时驻留页为零，热读时全部驻留。
+
+**设备状态**在每组三次计时的首尾检查。保留热状态为 0、电池温度低于 42 °C、八核在线且计时进程可用核心包含大核的结果。检查点不能排除测量期间所有瞬时调频或后台负载。
+
+**增量内存测试中。** 将以同一进程每次还原前的内存读数为基线。两组计时记录均不含这一基线，因此不从计时数据推算内存增量。
+
+## 逐字节验证
+
+服务端校验生成的压缩包。设备在计时前核对输入摘要，每次还原后独立打开输出和参考 APK，检查长度并逐块比较全部字节。下表仅统计 SDK 0.8.0 在 vivo S15 Pro 和一加 6T 上的计时及独立回归。O1 计时组的 7,200 次输出单独验证，全部一致。
+
+| 检查 | 每份输入、每台设备的输出数 | 200 份输入、2 台设备 |
+| --- | ---: | ---: |
+| 交错计时，Zstd JNI、O2 文件、O2 流式各 12 次 | 36 | 14,400 |
+| O1 整包，文件和流式各一次 | 2 | 800 |
+| O1、O2 分段，各使用三个分段接口 | 6 | 2,400 |
+| **全部逐字节一致** | **44** | **17,600** |
+
+服务端通过 `split` 生成分片，每份 APKR 最多分成 4 片。手机依据原包的连续帧范围构造分片，并与 CLI 输出的每份分片核对 SHA-256。每种模式分别验证以下三条路径，比较对象均为重组后的完整文件。
+
+1. 按序调用 `restoreSegment(input, output)` 写入同一个输出流。
+2. 逆序提交 `restoreSegment(input, file, apkOffset)`，两个任务并发写入同一工作文件的不同区间。
+3. 逆序提交 `restoreFileSegment(source, file, apkOffset)`，同样并发写入不同区间。
+
+分段回归中，每个 SDK 实例使用 2 个工作线程，固定 25 MiB 预算，以分片的 APK 长度为输出上限。重组成功后删除设备上的测试输出。代码见 [VerifyParts.java](VerifyParts.java)。
 
 ## 如何读表
 
-逐应用耗时取同一设备、应用、方法和缓存状态下 6 次实测的中位数。双机汇总按原 APK 大小折算，耗时和节省比例均在四舍五入前计算。
+单个应用的耗时按设备、输入、方法和缓存状态分别取 6 次实测的中位数。双机汇总按各组还原后的总字节数折算，先计算再四舍五入。
 
 ```text
-下载节省率       = (Σ Zstd 字节数 − Σ APKR 字节数) / Σ Zstd 字节数
-每 100 MiB 耗时 = 100 × Σ 各应用还原耗时中位数 / Σ 原 APK 大小（MiB）
-额外耗时         = StorePack 耗时 − Zstd JNI 耗时
-串行总用时       = 下载大小 / 下载速度 + 冷读还原耗时
+下载降幅          = (Σ Zstd 字节数 − Σ O2 字节数) / Σ Zstd 字节数
+每 100 MiB 耗时   = 100 × Σ 各应用还原耗时中位数 / Σ 对应 APK 大小（MiB）
+耗时差值          = 当前模式耗时 − 同组 Zstd JNI 耗时
+串行下载与还原用时 = 下载大小 / 下载速度 + 冷读还原耗时
 ```
 
-下载与还原的总用时是固定网速下的估算。实测输入和输出均为本地文件，未测量网络与还原重叠、安装会话写入或系统安装耗时。
+固定网速下的链路时间属于估算。实测输入和输出均为本地文件，没有测量网络下载与还原重叠、安装会话写入、系统安装或首次启动时间。
 
 ## 数据与实现
 
 | 文件 | 内容 |
 | --- | --- |
-| [cases.csv](cases.csv) | 包名、版本、ZIP 负载、三份输入的字节数和 SHA-256 |
-| [run.json](run.json) | 设备、工具、参数及实测程序和数据的摘要 |
-| [results.csv](results.csv) | 400 行逐应用汇总，包含包体、耗时中位数、相对 Zstd 的额外耗时和峰值 RSS |
-| [trials.csv](trials.csv) | 7,200 次测量的执行顺序、输入页驻留数、还原耗时、进程 CPU 总时间和峰值 RSS |
-| [report.py](report.py) | 校验原始数据、复算汇总并生成结果表 |
+| [cases.csv](cases.csv) | 200 份输入的名称、版本、代码条目统计、各文件字节数和 SHA-256 |
+| [O1 测试配置](o1/run.json) · [O2 测试配置](run.json) | 设备、SDK、测试程序和数据文件的摘要 |
+| [O1 逐应用结果](o1/results.csv) · [O2 逐应用结果](results.csv) | 分别为 400、800 行，含下载量、耗时中位数和相对同组 Zstd 的差值 |
+| [O1 逐轮计时](o1/trials.csv) · [O2 逐轮计时](trials.csv) | 分别记录 7,200、14,400 次计时的执行顺序、缓存驻留页、还原耗时和 CPU 总时间 |
+| [parts.csv](parts.csv) | O1、O2 每片的 APKR 帧范围、还原后的 APK 区间和分片摘要 |
+| [checks.csv](checks.csv) | 两台设备的整包与分段回归记录，按设备、应用、输入和模式分组 |
+| [report.py](report.py) | 校验数据、重新计算汇总和明细，生成 README 中的基准数据和发布说明 |
 
-逐轮数据中的 `restore_ns` 是还原耗时。`process_cpu_ns` 是计时前后两次进程 CPU 时钟读数之差，累计所有线程，采样范围还包含紧邻还原的文件检查。两者单位均为纳秒。`peak_rss_kib` 的单位为 KiB。
+`trials.csv` 中的 `restore_ns` 为还原耗时。`process_cpu_ns` 是进程 CPU 时钟读数之差，累计所有线程，其采样范围还包含紧邻还原的文件检查。两项单位均为纳秒。
 
-[交错顺序](run-app.sh) · [单组执行](round.sh) · [缓存与资源采样](trialclock.c) · [输入刷盘](sync_inputs.c) · [逐字节校验](compare.c)
+`checks.csv` 中的五个接口列记录**独立回归次数**。O2 的整包输出已逐轮比对，归入 `trials.csv`，因此在独立回归中只计三个分段接口。
+
+[交错顺序](run-app.sh) · [单组执行](round.sh) · [缓存与资源采样](trialclock.c) · [输入同步](sync_inputs.c) · [逐字节校验](compare.c) · [本地文件与管道验证](verify_apps.py)

@@ -1,12 +1,14 @@
 //! Locate payloads through the central directory. All bytes outside these exact
 //! ranges (including data descriptors, padding and the APK signing block) pass through.
 use crate::bytes::{invalid, Cursor, Result};
+use crate::structured::Kind;
 use std::ops::Range;
 
 pub(crate) struct Entry {
     pub range: Range<usize>,
     pub expanded: u64,
     pub stored: bool,
+    pub kind: Option<Kind>,
 }
 
 fn le16(b: &[u8], i: usize) -> u16 {
@@ -21,7 +23,7 @@ fn le64(b: &[u8], i: usize) -> u64 {
 fn address(n: u64) -> Result<usize> {
     usize::try_from(n).map_err(|_| invalid("ZIP address too large"))
 }
-fn window<'a>(b: &'a [u8], i: usize, n: usize) -> Result<&'a [u8]> {
+fn window(b: &[u8], i: usize, n: usize) -> Result<&[u8]> {
     b.get(i..)
         .and_then(|s| s.get(..n))
         .ok_or_else(|| invalid("ZIP range out of bounds"))
@@ -45,7 +47,7 @@ fn extended(v: u32, field: &mut Cursor<'_>) -> Result<u64> {
     }
 }
 
-pub(crate) fn entries(apk: &[u8], stored_threshold: usize) -> Result<Vec<Entry>> {
+pub(crate) fn entries(apk: &[u8], stored_threshold: usize, structured: bool) -> Result<Vec<Entry>> {
     let signature = b"PK\x05\x06";
     let search = apk.len().saturating_sub(65535 + 22);
     let end = (search..apk.len().saturating_sub(21))
@@ -101,8 +103,13 @@ pub(crate) fn entries(apk: &[u8], stored_threshold: usize) -> Result<Vec<Entry>>
         if !stored && (method != 8 || encrypted != 0) {
             continue;
         }
+        let kind = if structured && encrypted == 0 {
+            Kind::from_name(name)
+        } else {
+            None
+        };
         let (u, c, o) = (le32(h, 24), le32(h, 20), le32(h, 42));
-        if stored && c != u32::MAX && u64::from(c) <= stored_threshold as u64 {
+        if stored && kind.is_none() && c != u32::MAX && u64::from(c) <= stored_threshold as u64 {
             continue;
         }
         let mut x = if [u, c, o].contains(&u32::MAX) || le16(h, 34) == u16::MAX {
@@ -112,7 +119,7 @@ pub(crate) fn entries(apk: &[u8], stored_threshold: usize) -> Result<Vec<Entry>>
         };
         let expanded = extended(u, &mut x)?;
         let clen = address(extended(c, &mut x)?)?;
-        if stored && clen <= stored_threshold {
+        if stored && kind.is_none() && clen <= stored_threshold {
             continue;
         }
         let local = address(extended(o, &mut x)?)?;
@@ -142,6 +149,7 @@ pub(crate) fn entries(apk: &[u8], stored_threshold: usize) -> Result<Vec<Entry>>
                 range: payload..payload + clen,
                 expanded,
                 stored,
+                kind,
             });
         }
     }

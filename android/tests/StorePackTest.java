@@ -4,7 +4,9 @@ import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 
@@ -63,6 +65,116 @@ public final class StorePackTest {
         Compare out = new Compare();
         check(codec.restore(in, out) == apk.length, "stream count");
         check(out.pos == apk.length && in.available() == 0, "incomplete stream");
+        in.reset();
+        out.pos = 0;
+        check(codec.restoreSegment(in, out) == apk.length, "segment stream count");
+        check(out.pos == apk.length && in.available() == 0, "incomplete segment stream");
+    }
+
+    private static void segments(String name) throws Exception {
+        byte[] apk = bytes(new File(name + ".apk"));
+        File target = new File("parts-📦.tmp");
+        File ordered = new File("ordered.tmp");
+        long[] offsets = new long[3];
+        long[] lengths = new long[3];
+        StorePack[] clients = new StorePack[3];
+        File[] parts = new File[3];
+        try (BufferedReader ranges = new BufferedReader(new FileReader(name + ".ranges"));
+             OutputStream out = new FileOutputStream(ordered)) {
+            for (int i = 0; i < parts.length; i++) {
+                String[] fields = ranges.readLine().split(" ");
+                offsets[i] = Long.parseLong(fields[0]);
+                lengths[i] = Long.parseLong(fields[1]);
+                clients[i] = new StorePack.Builder().setThreads(2).setBufferBudgetMiB(25)
+                        .setMaxApkBytes(lengths[i]).build();
+                parts[i] = new File(name + "-part-" + i + ".apkr");
+                try (InputStream in = new FileInputStream(parts[i])) {
+                    check(clients[i].restoreSegment(in, out) == lengths[i], "ordered segment");
+                }
+            }
+            check(ranges.readLine() == null, "unexpected range");
+        }
+        check(Arrays.equals(bytes(ordered), apk) && ordered.delete(), "ordered segment output");
+        try (RandomAccessFile file = new RandomAccessFile(target, "rw")) {
+            file.setLength(apk.length);
+        }
+        CountDownLatch start = new CountDownLatch(1);
+        List<FutureTask<Long>> tasks = new ArrayList<>();
+        for (int i = parts.length - 1; i >= 0; i--) {
+            final int index = i;
+            FutureTask<Long> job = new FutureTask<>(() -> {
+                start.await();
+                if (index == 1) {
+                    try (InputStream in = new FileInputStream(parts[index])) {
+                        return clients[index].restoreSegment(in, target, offsets[index]);
+                    }
+                }
+                return clients[index].restoreFileSegment(parts[index], target, offsets[index]);
+            });
+            tasks.add(job);
+            new Thread(job).start();
+        }
+        start.countDown();
+        for (int i = 0; i < tasks.size(); i++) {
+            check(tasks.get(i).get() == lengths[parts.length - 1 - i], "positioned count");
+        }
+        check(Arrays.equals(bytes(target), apk), "concurrent segment output");
+
+        // A broken middle part may have produced a prefix. Its neighbours
+        // must survive, and the retry must replace exactly the failed range.
+        byte[] bad = bytes(parts[1]);
+        bad[bad.length - 1] ^= 1;
+        expect(IOException.class, () -> clients[1].restoreSegment(
+                new ByteArrayInputStream(bad), target, offsets[1]));
+        check(clients[1].restoreFileSegment(parts[1], target, offsets[1]) == lengths[1], "retry");
+        check(Arrays.equals(bytes(target), apk), "retry changed other ranges");
+        check(target.delete(), "part file cleanup");
+        System.out.println("Split parts: ordered stream, concurrent positioned writes and retry OK (" + name + ")");
+    }
+
+    private static void segmentBounds(StorePack sdk, String name) throws Exception {
+        File source = new File(name + ".apkr");
+        byte[] wire = bytes(source);
+        byte[] apk = bytes(new File(name + ".apk"));
+        File target = new File("guard.tmp");
+        expect(IOException.class, () -> sdk.restoreFileSegment(source, target, 0));
+        expect(IOException.class, () -> sdk.restoreSegment(new ByteArrayInputStream(wire), target, 0));
+        check(!target.exists(), "created a segment target");
+        expect(IOException.class, () -> sdk.restoreFileSegment(source, source, 0));
+        check(Arrays.equals(bytes(source), wire), "changed segment input");
+        byte[] guards = new byte[apk.length + 32];
+        Arrays.fill(guards, (byte) 0x5a);
+        put(target, guards);
+        expect(IllegalArgumentException.class, () -> sdk.restoreFileSegment(source, target, -1));
+        expect(IllegalArgumentException.class, () -> sdk.restoreSegment(
+                new ByteArrayInputStream(wire), target, -1));
+        for (long off : new long[]{33, 1L << 32, Long.MAX_VALUE}) {
+            expect(IOException.class, () -> sdk.restoreFileSegment(source, target, off));
+            expect(IOException.class, () -> sdk.restoreSegment(new ByteArrayInputStream(wire), target, off));
+        }
+        StorePack limited = new StorePack.Builder().setMaxApkBytes(apk.length - 1).build();
+        expect(IOException.class, () -> limited.restoreFileSegment(source, target, 16));
+        expect(IOException.class, () -> limited.restoreSegment(new ByteArrayInputStream(wire), target, 16));
+        IOException original = new IOException("input failure");
+        InputStream broken = new InputStream() {
+            @Override public int read() throws IOException { throw original; }
+        };
+        check(expect(IOException.class, () -> sdk.restoreSegment(broken, target, 16)) == original,
+                "lost segment input error");
+        check(Arrays.equals(bytes(target), guards), "range rejected after writing");
+        Thread caller = Thread.currentThread();
+        InputStream shortRead = new ByteArrayInputStream(wire) {
+            @Override public int read(byte[] b, int off, int len) {
+                check(Thread.currentThread() == caller, "segment read on worker");
+                return super.read(b, off, Math.min(len, 7));
+            }
+            @Override public void close() { throw new AssertionError("closed segment input"); }
+        };
+        check(sdk.restoreSegment(shortRead, target, 16) == apk.length, "segment short reads");
+        System.arraycopy(apk, 0, guards, 16, apk.length);
+        check(Arrays.equals(bytes(target), guards), "overwrote guard bytes");
+        check(sdk.restoreFileSegment(source, target, 16) == apk.length, "segment file rewrite");
+        check(Arrays.equals(bytes(target), guards) && target.delete(), "changed destination length");
     }
 
     private static void failures(StorePack sp, byte[] wire, byte[] apk) throws Exception {
@@ -130,6 +242,10 @@ public final class StorePackTest {
         byte[] buffer = new byte[apk.length];
         check(codec.restoreFile(input, target) == expected, "large file count");
         check(target.length() == expected, "large file length");
+        // Overwrite the tail with O2, then restore the original O1 group.
+        // Compare the entire file below to catch writes at truncated offsets.
+        replaceTail(codec, target, new File("o2.apkr"), bytes(new File("o2.apk")), buffer);
+        replaceTail(codec, target, new File("stored.apkr"), apk, buffer);
         try (DataInputStream in = new DataInputStream(new FileInputStream(target))) {
             for (int i = 0; i < copies; ++i) {
                 in.readFully(buffer);
@@ -166,6 +282,32 @@ public final class StorePackTest {
         System.out.println("Stream verified byte for byte: " + expected);
     }
 
+    private static void replaceTail(StorePack codec, File target, File segment, byte[] data,
+                                    byte[] buffer) throws Exception {
+        long offset = target.length() - data.length;
+        check(offset > Integer.MAX_VALUE && data.length <= buffer.length, "large segment fixture");
+        try (RandomAccessFile file = new RandomAccessFile(target, "rw")) {
+            for (int method = 0; method < 2; method++) {
+                file.seek(offset);
+                file.writeInt(0); // A no-op cannot pass the comparison.
+                long written;
+                if (method == 0) {
+                    written = codec.restoreFileSegment(segment, target, offset);
+                } else {
+                    try (InputStream in = new FileInputStream(segment)) {
+                        written = codec.restoreSegment(in, target, offset);
+                    }
+                }
+                file.seek(offset);
+                file.readFully(buffer, 0, data.length);
+                check(written == data.length && file.read() == -1, "large segment size");
+                for (int i = 0; i < data.length; ++i) {
+                    if (buffer[i] != data[i]) throw new AssertionError("large segment offset " + i);
+                }
+            }
+        }
+    }
+
     private static void race(StorePack sp, File wire, byte[] apk) throws Exception {
         File target = new File("concurrent.apk");
         CountDownLatch start = new CountDownLatch(1);
@@ -200,7 +342,7 @@ public final class StorePackTest {
         StorePack sp = new StorePack();
         expect(NullPointerException.class, () -> sp.restore(null, new ByteArrayOutputStream()));
         expect(NullPointerException.class, () -> sp.restoreFile(null, new File("out")));
-        for (String name : new String[]{"regular", "stored"}) {
+        for (String name : new String[]{"regular", "stored", "o2"}) {
             File input = new File(name + ".apkr");
             File target = new File("还原-📦.apk");
             byte[] apk = bytes(new File(name + ".apk"));
@@ -236,6 +378,10 @@ public final class StorePackTest {
             race(sp, input, apk);
             System.out.println(name + ": file, short reads, ordered stream, errors, concurrent publication OK");
         }
+        segmentBounds(sp, "regular");
+        segmentBounds(sp, "o2");
+        segments("stored");
+        segments("o2");
         if (args.length > 0 && args[0].equals("--large")) largeOutput(sp);
         String[] after = new File(".").list();
         Arrays.sort(before);

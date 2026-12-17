@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+import posixpath
 import re
 import shutil
 import subprocess
@@ -59,17 +60,23 @@ def collect_licenses(target, destination):
 
 def copy_documents(contents, version):
     """Resolve source-tree links against the matching release tag in CLI archives."""
-    docs = ('LICENSE', 'README.md', 'THIRD-PARTY.md')
-    base = f'https://github.com/zzjzzj1/storepack-apk/blob/v{version}/'
+    docs = ('LICENSE', 'README.md', 'THIRD-PARTY.md', 'docs/o2.md')
+    repo = 'https://github.com/zzjzzj1/storepack-apk'
 
     def link(match):
         target = match.group(1)
-        if target.startswith(('#', 'https://', 'http://')) or target.split('#')[0] in docs:
+        if target.startswith(('#', 'https://', 'http://')):
             return match.group(0)
-        return f']({base}{target})'
+        path, anchor, fragment = target.partition('#')
+        section = 'tree' if path.endswith('/') else 'blob'
+        path = posixpath.normpath(posixpath.join(posixpath.dirname(name), path))
+        if path in docs:
+            return match.group(0)
+        return f']({repo}/{section}/v{version}/{path}{anchor}{fragment})'
 
     for name in docs:
         source = ROOT / name
+        (contents / name).parent.mkdir(parents=True, exist_ok=True)
         if source.suffix == '.md':
             text = re.sub(r'\]\(([^)\s]+)\)', link, source.read_text(encoding='utf-8'))
             (contents / name).write_text(text, encoding='utf-8')

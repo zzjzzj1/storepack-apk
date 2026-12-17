@@ -146,15 +146,16 @@ def main():
         env = dict(os.environ, STOREPACK_DEFLATE_DIR=str(root))
         if args.offline:
             env["CARGO_NET_OFFLINE"] = "true"
-        test = "packet_encode::tests::public_deflate_corpus"
-        result = subprocess.run(["cargo", "test", "--release", "--locked", "--lib", test, "--",
-                                 "--exact", "--ignored", "--nocapture", "--format", "pretty",
-                                 "--color", "never"], cwd=ROOT, env=env, stdout=subprocess.PIPE,
-                                text=True)
-        print(result.stdout, end="")
-        result.check_returncode()
-        # Cargo also exits successfully when a stale test filter runs zero tests.
-        check("1 passed;" in result.stdout, f"{test} did not run")
+        for test in ("packet_encode::tests::public_deflate_corpus",
+                     "deflate::predict::tests::predicted_public_corpus"):
+            result = subprocess.run(["cargo", "test", "--release", "--locked", "--lib", test, "--",
+                                     "--exact", "--ignored", "--nocapture", "--format", "pretty",
+                                     "--color", "never"], cwd=ROOT, env=env, stdout=subprocess.PIPE,
+                                    text=True)
+            print(result.stdout, end="")
+            result.check_returncode()
+            # Cargo also exits successfully when a stale filter runs zero tests.
+            check("1 passed;" in result.stdout, f"{test} did not run")
 
 
 if __name__ == "__main__":

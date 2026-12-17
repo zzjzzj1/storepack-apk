@@ -2,11 +2,22 @@
 
 <!-- android-summary-start -->
 
-StorePack APK 是面向 Android 应用商店全量分发的无损压缩库。服务端利用 APK 中已有的 DEFLATE 结构缩小下载包。客户端支持**边下载边还原、多线程解码和顺序流式写入**，可直接写入文件或 Android 安装会话。还原的 APK 与原签名文件逐字节一致。
+StorePack APK 是面向 Android 应用商店全量分发的无损压缩库。服务端把已签名的 APK 打包为 `.apkr`，客户端支持**边下载边还原、多线程解码和顺序流式写入**，可直接写入文件或 Android 安装会话。还原结果与原签名 APK 逐字节一致。
 
-在抖音、微信、支付宝、淘宝等 **100 款主流 Android 应用**上，StorePack 的下载总量比原 APK 少 **14.58%**，比直接 Zstd 19 少 **8.55%**。按每 100 MiB 原包折算，[真机冷读](#真机基准)时，REDMI K80 Ultra 的文件和流式还原分别比 Zstd JNI 多用 **37 ms** 和 **57 ms**，一加 6T 的文件和流式还原分别比 Zstd JNI 多用 **162 ms** 和 **209 ms**。
+在抖音、微信、支付宝、淘宝等 **100 款主流应用**上，相比直接 Zstd 19，默认模式 **O1 少传 8.55%**，**O2 少传 16.52%**。相比原签名 APK，下载总量分别减少 14.58% 和 22.02%。详见[包体和真机还原耗时](#真机基准)。
+
+> **DEX 已免压缩（ZIP STORED）的应用，建议直接使用 O2。** 如果 SO 也免压缩，客户端可以跳过这两类条目的 DEFLATE 重建，沿用整包下载流程，用 [`restoreFile`](#1-restorefile-还原到本地-apk) 还原到本地 APK。
+>
+> 在 100 款 DEX 和 SO 均免压缩的模拟包上，O2 比直接 Zstd 19 少传 **10.80%**。其中 **100/100 款**在两台手机的冷读和热读测试中，O2 文件还原（4 线程）的耗时中位数均低于 Zstd JNI（单线程）。这一速度结论仅适用于文件接口。
 
 <!-- android-summary-end -->
+
+| 打包模式 | 适合的商店 | 推荐接入方式 |
+| --- | --- | --- |
+| **O1**（默认） | 希望**保留现有下载链路**，优先控制还原耗时和内存预算 | 沿用整包下载、断点续传和重试逻辑。下载完 `.apkr` 后，在安装前调用 [`restoreFile`](#1-restorefile-还原到本地-apk) 或 [`restore`](#2-restore-顺序写入安装会话) |
+| **[O2](#o2-怎样处理-dex-和-so)** | 分发 DEX 免压缩的应用，或希望进一步减少下载量 | DEX 和 SO 均免压缩时可直接整包下载并用 [`restoreFile`](#1-restorefile-还原到本地-apk) 还原。需要重建压缩流时，推荐**分片下载，边下载边还原**，搭配服务端 [`split`](#服务端分片下载) 和客户端 [`restoreSegment`](#3-分段还原) |
+
+O1 保留原有的 LZ77 匹配决策。O2 进一步利用 DEX 和 ARM64 SO 的结构压缩数据。如果只有 DEX 免压缩，客户端还可能需要重建 SO 的原始 DEFLATE 流。让还原与网络传输同时进行，可以减少下载完成后的等待。两种模式共用同一套 SDK 接口，均支持整包和分片。
 
 [Android SDK](android/README.md) · [Demo](android/demo/) · [命令行工具](#快速开始) · [分发收益估算](#分发收益估算) · [真机基准](#真机基准) · [算法与文件格式](#算法与文件格式) · [验证用例](#验证用例) · [商店接入](#商店接入) · [下载版本](https://github.com/zzjzzj1/storepack-apk/releases/latest)
 
@@ -14,31 +25,33 @@ StorePack APK 是面向 Android 应用商店全量分发的无损压缩库。服
 
 <!-- android-benefits-start -->
 
-**已使用 Zstd 的商店**每分发 100 MiB 原包，下载量从 93.41 MiB 降至 85.42 MiB，少传 **7.99 MiB**。
+以已使用 Zstd 19 的商店为例，按原签名包组的总字节数折算，每分发 100 MiB APK，直接 Zstd 需传输 93.41 MiB。
 
-[小米 2025 年报](https://ir.mi.com/system/files-encrypted/nasdaq_kms/assets/2026/04/28/5-29-08/Xiaomi%202025%20AR_EN.pdf#page=14)披露全球智能手机出货量为 1.652 亿台。以此为规模参考，假设每台新机安装 30 款应用，平均原包为 100 MiB，全年共 49.56 亿次全量下载。按样本的总节省率估算，每台新机少传 239.7 MiB，全年少传 **36.88 PiB**。只计新增设备，未计存量设备的新装、重装和升级。
+[小米 2025 年报](https://ir.mi.com/system/files-encrypted/nasdaq_kms/assets/2026/04/28/5-29-08/Xiaomi%202025%20AR_EN.pdf#page=14)披露其全球智能手机出货量为 1.652 亿台。以此为规模参考，假设每台新机安装 30 款应用，平均原包为 100 MiB，全年共 49.56 亿次全量下载。只计新增设备，未计存量设备的新装、重装和升级。
 
-| CDN 计费方式 | 假设 | 年节省估算 |
-| --- | --- | ---: |
-| 按流量 | 0.11 元/GiB | **425 万元** |
-| 按峰值带宽 | 0.48 元/(Mbps·天)，峰值降幅为平均降幅的 2 倍 | **369 万元** |
+| 模式 | 每次下载 | 每次少传 | 每年少传 | 按流量年省 | 按峰值带宽年省 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| O1 | 85.42 MiB | 7.99 MiB | 36.88 PiB | **425 万元** | **369 万元** |
+| O2 | 77.98 MiB | 15.44 MiB | 71.24 PiB | **822 万元** | **713 万元** |
 
-两种计费方式独立估算，不能相加。实际收益取决于应用构成、商店覆盖率和计费合同。
+流量单价假设为 0.11 元/GiB。峰值带宽单价假设为 0.48 元/(Mbps·天)，峰值降幅为平均降幅的 2 倍。两种计费方式的收益不能相加。实际收益取决于应用构成、商店覆盖率和计费合同。
 
 ### 下载与还原用时
 
-以 100 MiB 原包为例，按固定网速先下载再还原。下载时间按各方案的包体计算，还原时间采用真机冷读实测值。下表单位为秒，净省时间和比例均相对直接 Zstd 19。
+以 100 MiB 原签名 APK 为例，按固定网速先下载再还原，分别采用[各组真机冷读耗时](#真机基准)。括号内为相对同行 Zstd 的缩短比例，负值表示总用时增加。
 
-| 设备 | 网速 | Zstd JNI | 文件还原 | 文件净省 | 流式还原 | 流式净省 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| REDMI K80 Ultra | 5 MiB/s | 18.838 | 17.277 | 1.561（**8.29%**） | 17.296 | 1.541（**8.18%**） |
-| REDMI K80 Ultra | 10 MiB/s | 9.496 | 8.735 | 0.762（**8.02%**） | 8.754 | 0.742（**7.81%**） |
-| 一加 6T | 5 MiB/s | 19.090 | 17.654 | 1.436（**7.52%**） | 17.701 | 1.389（**7.27%**） |
-| 一加 6T | 10 MiB/s | 9.748 | 9.112 | 0.637（**6.53%**） | 9.159 | 0.590（**6.05%**） |
+| 模式 | 设备 | 网速 | Zstd JNI | 文件还原 | 流式还原 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| O1 | REDMI K80 Ultra | 5 MiB/s | 18.84 s | 17.28 s（8.29%） | 17.30 s（8.18%） |
+| O1 | REDMI K80 Ultra | 10 MiB/s | 9.50 s | 8.73 s（8.02%） | 8.75 s（7.81%） |
+| O1 | 一加 6T | 5 MiB/s | 19.09 s | 17.65 s（7.52%） | 17.70 s（7.27%） |
+| O1 | 一加 6T | 10 MiB/s | 9.75 s | 9.11 s（6.53%） | 9.16 s（6.05%） |
+| O2 | vivo S15 Pro | 5 MiB/s | 18.92 s | 16.69 s（11.76%） | 17.63 s（6.81%） |
+| O2 | vivo S15 Pro | 10 MiB/s | 9.58 s | 8.90 s（7.11%） | 9.83 s（-2.66%） |
+| O2 | 一加 6T | 5 MiB/s | 19.09 s | 17.08 s（10.53%） | 18.47 s（3.24%） |
+| O2 | 一加 6T | 10 MiB/s | 9.75 s | 9.28 s（4.79%） | 10.68 s（-9.49%） |
 
-按单款应用的实际大小和冷读耗时计算，在两种网速、两台设备上，文件和流式接口都能缩短全部 100 款应用的下载与还原总用时。
-
-以上估算不含网络波动、系统安装和首次启动。边下载边还原时，网络传输与解码可以重叠。
+上表只估算整包下载后再还原的用时，不含网络波动、系统安装和首次启动。对需要重建 DEFLATE 压缩流的 O2 包，推荐[分片下载，边下载边还原](#3-分段还原)。分片模式下网络传输和解码可以重叠，实际用时需在商店下载链路中测量。
 
 <!-- android-benefits-end -->
 
@@ -48,65 +61,78 @@ StorePack APK 是面向 Android 应用商店全量分发的无损压缩库。服
 
 <!-- android-benchmark-start -->
 
-我们用 **StorePack Android 0.7.1 正式 AAR** 和 **Zstd JNI 1.5.7-12**，在一台高端机和一台低端机上交错测试了同一批 100 款应用。共 **7,200 次还原**，所有输出都在手机上与原签名 APK 逐字节比对，全部一致。
+同一批 **100 款主流应用**，每款准备两份输入。服务端分别生成直接 Zstd 19、O1 和 O2 包。
 
-| 设备档位 | 机型 | 处理器 | 系统 | 逐应用结果 |
-| --- | --- | --- | --- | --- |
-| 高端机 | REDMI K80 Ultra | MT6991 | Android 17 | [100 款明细](benchmarks/android/redmi.md) |
-| 低端机 | 一加 6T | 骁龙 845 | Android 10 | [100 款明细](benchmarks/android/oneplus.md) |
-
-档位按本次还原任务的实测处理能力划分，仅代表这两台设备。
+- **原签名包**保留开发者提交的 ZIP 布局。共 12,139 个 DEX 和 SO 条目，其中 12,065 个采用 DEFLATE，74 个采用 STORED。
+- **免压缩模拟包**将同一批应用的 DEX 和 SO 改为 ZIP STORED，其他条目的负载保持不变。模拟包仅用于测量和字节比对，未重新签名，不用于安装。
 
 ### 下载量
 
-每款应用下载一次。100 款 APKR 均小于直接 Zstd，单款节省率中位数为 **8.41%**。
+| 输入 | 原 APK | 直接 Zstd 19 | O1 | O2 | O2 比 O1 少传 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 原签名包 | 15.80 GiB | 14.76 GiB | 13.49 GiB（**8.55%**） | 12.32 GiB（**16.52%**） | **8.72%** |
+| DEX/SO 免压缩模拟包 | 33.27 GiB | 12.95 GiB | 12.80 GiB（**1.15%**） | 11.55 GiB（**10.80%**） | **9.76%** |
 
-| 原 APK | 直接 Zstd 19 | StorePack | 相对 Zstd 少传 |
-| ---: | ---: | ---: | ---: |
-| 15.797 GiB | 14.756 GiB | 13.494 GiB | **1,292.55 MiB（8.55%）** |
+括号内为相对同组直接 Zstd 19 的下载降幅。100 款原签名包的 O1 和 O2 包均小于直接 Zstd。DEX/SO 免压缩模拟包组中，O1 和 O2 分别有 90 款和 98 款小于直接 Zstd。
 
-### 每 100 MiB 原包的还原耗时
+按每款应用各下载一次汇总。分发时如另行拆片，还要计入分片头和清单。[逐应用包体与节省比例](benchmarks/android/sizes.md)
 
-单位为 ms。每款应用、每种接口、每种缓存状态各测 6 次，取中位数后相加，再按原 APK 总大小折算。额外耗时相对 Zstd JNI，差值在四舍五入前计算。
+### 每 100 MiB 输出的还原耗时
 
-| 设备 | 缓存 | Zstd JNI | 文件还原 | 文件额外 | 流式还原 | 流式额外 |
+单位为毫秒。每台设备、应用、输入、接口和缓存状态各测 6 次，先取中位数，再按该组还原后的总字节数折算。两组测试均与 Zstd JNI 1.5.7-12 交错运行。**每种模式只与同行的 Zstd 对照比较**，两组使用不同的设备组合和 SDK，不能直接相减来判断模式间的速度差异。
+
+#### O1 · 原签名包
+
+数据来自 [StorePack Android 0.7.1 的 7,200 次真机计时](https://github.com/zzjzzj1/storepack-apk/tree/48ca646e49557e567c39f21fe70ad8f90bcb4d46/benchmarks/android)，覆盖 REDMI K80 Ultra 和一加 6T。100 份原签名 APK、直接 Zstd 和 O1 文件的 SHA-256 均与本次输入一致。差值为 O1 减去同组 Zstd JNI。
+
+| 设备 | 缓存 | Zstd JNI | O1 文件 | 文件差值 | O1 流式 | 流式差值 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | REDMI K80 Ultra | 冷读 | 155.15 | 192.41 | +37.26 | 212.06 | +56.91 |
 | REDMI K80 Ultra | 热读 | 108.43 | 180.42 | +71.99 | 195.95 | +87.52 |
 | 一加 6T | 冷读 | 407.17 | 569.53 | +162.36 | 616.51 | +209.34 |
 | 一加 6T | 热读 | 244.50 | 439.57 | +195.07 | 473.18 | +228.68 |
 
-文件接口 `restoreFile` 并行写入新 APK 的目标偏移。流式接口 `restore` 按顺序写入输出流。两者都使用 4 个工作线程和 40 MiB 在途分包预算。Zstd JNI 单线程解码单帧文件。计时包含打开、还原、写入和关闭文件，不含下载、缓存准备、强制刷盘、校验和安装。
+[REDMI K80 Ultra 明细](benchmarks/android/o1/redmi.md) · [一加 6T 明细](benchmarks/android/o1/oneplus.md) · [O1 逐应用结果](benchmarks/android/o1/results.csv) · [O1 逐轮计时](benchmarks/android/o1/trials.csv)
 
-### 进程峰值 RSS
+#### O2 · 原签名包与 DEX/SO 免压缩模拟包
 
-每格为**典型值 / 最高值**，单位为 MiB。典型值是各应用 6 次峰值中位数的中位数。最高值是该设备、缓存状态和接口下全部 600 次测量的最大值。
+使用 [StorePack Android 0.8.0 AAR](android/demo/libs/storepack-android-0.8.0.aar) 在 vivo S15 Pro 和一加 6T 上完成 **14,400 次交错计时**。另对 O1 整包及 O1、O2 的三个分段接口做了 **3,200 次独立回归**。所有输出均与各自输入逐字节一致。
 
-| 设备 | 缓存 | Zstd JNI | 文件还原 | 流式还原 |
-| --- | --- | ---: | ---: | ---: |
-| REDMI K80 Ultra | 冷读 | 101.22 / 103.05 | 121.50 / 127.11 | 125.26 / 131.39 |
-| REDMI K80 Ultra | 热读 | 101.29 / 103.18 | 122.25 / 128.17 | 125.89 / 132.43 |
-| 一加 6T | 冷读 | 83.04 / 94.38 | 101.36 / 109.15 | 102.58 / 110.11 |
-| 一加 6T | 热读 | 83.13 / 94.35 | 102.01 / 110.92 | 102.78 / 113.03 |
+| 输入 | 设备 | 缓存 | Zstd JNI | O2 文件 | O2 流式 |
+| --- | --- | --- | ---: | ---: | ---: |
+| 原签名包 | vivo S15 Pro | 冷读 | 236 | 1,099 | 2,034 |
+| 原签名包 | vivo S15 Pro | 热读 | 159 | 1,071 | 1,956 |
+| 原签名包 | 一加 6T | 冷读 | 410 | 1,487 | 2,879 |
+| 原签名包 | 一加 6T | 热读 | 251 | 1,365 | 2,702 |
+| DEX/SO 免压缩模拟包 | vivo S15 Pro | 冷读 | 390 | 214 | 422 |
+| DEX/SO 免压缩模拟包 | vivo S15 Pro | 热读 | 347 | 199 | 382 |
+| DEX/SO 免压缩模拟包 | 一加 6T | 冷读 | 706 | 490 | 789 |
+| DEX/SO 免压缩模拟包 | 一加 6T | 热读 | 465 | 282 | 581 |
 
-RSS 覆盖整个 Android 进程，包括 ART、Java 堆、原生库、线程栈和解码缓冲区。40 MiB 只限制 StorePack 同时处理的分包缓冲，进程总内存还包括上述其他开销。
+**DEX 已免压缩的应用，建议优先使用 O2。** 本组模拟包同时将 DEX 和 SO 设为 ZIP STORED，可跳过这两类条目的 DEFLATE 重建。与同组 Zstd JNI 的冷读耗时相比，vivo S15 Pro 的文件还原耗时缩短 45.2%，流式还原耗时增加 8.2%。一加 6T 的文件还原耗时缩短 30.6%，流式还原耗时增加 11.8%。若只有 DEX 免压缩，仍需考虑 SO 的重建耗时。
+
+[vivo S15 Pro 明细](benchmarks/android/vivo.md) · [一加 6T 明细](benchmarks/android/oneplus.md) · [O2 逐应用结果](benchmarks/android/results.csv) · [O2 逐轮计时](benchmarks/android/trials.csv)
+
+文件接口 `restoreFile` 并行写入目标偏移，流式接口 `restore` 按原顺序写出。两者均使用 4 个工作线程。Zstd JNI 单线程解码单帧文件。计时包含本地打开、还原、写入和关闭，不含下载、预置缓存、强制刷盘、比对和安装。[测试方法与数据](benchmarks/android/)
+
+### 内存占用
+
+**增量内存测试中。** 将以每次还原前的进程内存为基线，分别统计 Zstd JNI、O1、O2 的峰值增量。[分包预算](#分包预算)只约束在途分包缓冲，不能用作实测内存增量。
 
 <!-- android-benchmark-end -->
 
-[逐应用下载量](benchmarks/android/sizes.md) · [双机测量方法](benchmarks/android/README.md) · [汇总 CSV](benchmarks/android/results.csv) · [逐轮数据 CSV](benchmarks/android/trials.csv)
-
 ## 快速开始
 
-**Android 客户端**引入 [StorePack Android 0.7.1 AAR](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.7.1/storepack-android-0.7.1.aar)。安装器接收 APK 文件时用 `restoreFile`，直接写入安装会话时用 `restore`。[两个接口的用法](#商店接入) · [对比测试 Demo](android/demo/)
+**Android 客户端**引入 [StorePack Android AAR](android/demo/libs/)。O1 和 DEX/SO 免压缩的 O2 包都可以参考[整包文件还原](#1-restorefile-还原到本地-apk)。接入 O2 分片下载时，参考[服务端分片](#服务端分片下载)和客户端的[边下载边还原示例](#3-分段还原)。[五个接口的用法](#商店接入) · [对比测试 Demo](android/demo/)
 
-**服务端**使用与 SDK 配套的 [0.7.1 CLI](https://github.com/zzjzzj1/storepack-apk/releases/tag/v0.7.1)，将已签名的 APK 打包为 `.apkr`。在仓库根目录执行以下命令即可从源码构建，并验证打包和还原。
+**服务端**使用 [v0.8.0 CLI](https://github.com/zzjzzj1/storepack-apk/releases/tag/v0.8.0) 将已签名的 APK 打包为 `.apkr`。下面演示从源码构建、以 O2 打包并校验还原结果。省略 `-O2` 即使用 O1。
 
 ```sh
 cargo build --release --locked --bin storepack-apk
 tool=./target/release/storepack-apk
 "$tool" --version
-"$tool" pack app.apk app.apkr --level 19 --threads 8
-"$tool" restore app.apkr restored.apk --threads 4 --buffer-mib 40
+"$tool" pack app.apk app.apkr -O2 --level 19 --threads 8
+"$tool" restore app.apkr restored.apk --threads 4
 cmp app.apk restored.apk
 ```
 
@@ -129,7 +155,7 @@ mkdir -p android-cli
 tar -xzf storepack-apk-v*-android-arm64-v8a.tar.gz -C android-cli
 device_dir=$(adb shell 'mktemp -d /data/local/tmp/storepack.XXXXXX' | tr -d '\r')
 adb push android-cli/storepack-apk app.apkr "$device_dir/"
-adb shell "cd '$device_dir' && chmod 755 storepack-apk && ./storepack-apk restore app.apkr restored.apk --threads 4 --buffer-mib 40"
+adb shell "cd '$device_dir' && chmod 755 storepack-apk && ./storepack-apk restore app.apkr restored.apk --threads 4"
 adb pull "$device_dir/restored.apk" from-phone.apk
 cmp app.apk from-phone.apk
 ```
@@ -137,7 +163,8 @@ cmp app.apk from-phone.apk
 ### 命令和资源参数
 
 ```text
-storepack-apk pack    INPUT.apk  OUTPUT.apkr [--level N] [--threads N] [--chunk-stored true|false]
+storepack-apk pack    INPUT.apk  OUTPUT.apkr [-O1|-O2] [--level N] [--threads N] [--chunk-stored true|false]
+storepack-apk split   INPUT.apkr OUTPUT_DIR  --parts N
 storepack-apk restore INPUT.apkr OUTPUT.apk  [--threads N] [--buffer-mib N] [--max-bytes N]
 storepack-apk --version
 storepack-apk --help
@@ -145,13 +172,15 @@ storepack-apk --help
 
 | 参数 | 命令 | 默认值 | 含义 |
 | --- | --- | ---: | --- |
+| `-O1` / `-O2` | pack | `-O1` | O1 保留 LZ77 决策。O2 额外尝试 DEX 和 ARM64 SO 结构变换。还原时自动识别 |
 | `--level` | pack | 19 | 每个候选帧的 Zstd 压缩等级。较高级别通常需要更长的打包时间 |
-| `--chunk-stored` | pack | true | 对大于 8 MiB 的 ZIP STORED 条目，按原字节顺序每 32 MiB 压成一个独立 Zstd 帧。设为 `false` 时，每个大条目使用一个连续帧 |
+| `--chunk-stored` | pack | true | 对大于 8 MiB 的普通 ZIP STORED 条目，每 32 MiB 压成一帧。设为 `false` 时使用一个连续帧。O2 的 DEX 和 SO 固定为每条目一帧 |
+| `-n` / `--parts` | split | 必填 | 输出的独立 APKR 分片数，范围为 1 到原包外层帧数 |
 | `--threads` | pack / restore | 自动 / 4 | 省略或传 0 时，服务端由 Rayon 选择线程数，客户端使用 4 个工作线程。正整数显式指定线程数 |
-| `--buffer-mib` | restore | 40 | 每次还原的在途分包共享预算，最低 25 MiB。调度器根据剩余预算限制并发 |
+| `--buffer-mib` | restore | O1 为 40，O2 为 100 | 每次还原的在途分包共享预算，单位 MiB。显式设置固定预算，最低 25 MiB |
 | `--max-bytes` | restore | 4294967296 | 本次可生成的 APK 最大字节数。已发布 CLI 均为 64 位，可按商店清单中的文件大小设置 |
 
-CLI 只创建新文件，成功后才将临时输出改为目标文件名。打包时的分帧方式与客户端线程数可独立配置。
+CLI 只创建新的文件或目录，成功后才将临时输出改为目标名称。打包时的分帧方式与客户端线程数可独立配置。
 
 ```sh
 storepack-apk pack game.apk game-chunked.apkr --level 19 --chunk-stored true
@@ -159,33 +188,180 @@ storepack-apk pack game.apk game-single.apkr --level 22 --chunk-stored false
 storepack-apk restore game-chunked.apkr restored.apk --threads 2 --buffer-mib 32
 ```
 
-## 算法与文件格式
+### 服务端分片下载
 
-[打包流程](#从打包到还原) · [指令分列](#lz77-指令如何分列) · [分包边界](#如何选择分包边界) · [APKR 整体布局](#整体布局) · [分列帧布局](#分列帧的内部布局) · [并行和流式还原](#客户端如何并行和流式还原)
+`split` 将已有 O1 或 O2 包拆成指定数量的独立 APKR。每片包含连续的完整帧，可以单独下载、重试和还原。以下示例要求原包至少有 8 帧，输出目录尚不存在。
 
-### 从打包到还原
+```sh
+tool=./target/release/storepack-apk
+"$tool" split app.apkr app-parts --parts 8
+cat app-parts/manifest.json
+"$tool" restore app-parts/part-0000.apkr first.bin
+```
 
-APK 内的 DEX、资源或原生库经常已经按 ZIP DEFLATE 压缩。通用压缩器直接读取这些字节时，同一类信息散落在变长 Huffman 码和额外位中。StorePack 拆开这一层，把统计性质接近的字段集中起来交给 Zstd。客户端拿到原 Huffman 表和原 LZ77 决策，能够重写签名时的比特流。
+`split` 检查包头、帧头和长度，按原顺序复制压缩数据，不解压或重新压缩。它只在外层帧之间切分，在所有恰好分成 N 片的连续划分中，使最大片的下载字节数最小。大 STORED 帧和 O2 帧内分段条目都保持完整。分片数超过帧数时，命令报错并给出帧数。N 为 1 时分片与原包逐字节相同。所有分片合计比原包多 `16 × (N − 1)` 字节，另有一份 JSON 清单。
+
+例如，一个 APKR 有 4 个帧，下载大小分别为 3、5、7 和 1 MiB。切成两片时，可以得到两个各含 8 MiB 帧数据的独立包。写入位置由各帧**还原后的长度**决定。
 
 ```mermaid
 flowchart LR
-    A["已签名 APK<br/>读取 ZIP 目录"] --> D["可解析的 DEFLATE<br/>解码 Huffman<br/>将 LZ77 指令分列"]
-    A --> R["其余字节<br/>含小型 STORED 条目"]
-    A --> S["STORED 条目<br/>大于 8 MiB"]
-    D --> P["普通分包<br/>用 Zstd 试压<br/>选择布局和边界"]
+    F["APKR<br/>4 个连续帧"] --> A["分片 0<br/>帧 0 和 1"]
+    F --> B["分片 1<br/>帧 2 和 3"]
+    A --> C["写入工作文件<br/>从偏移 0 开始"]
+    B --> D["写入工作文件<br/>从第 0 片的输出末尾开始"]
+    C --> E["检查所有区间<br/>交付完整 APK"]
+    D --> E
+```
+
+`manifest.json` 的 `version` 为 1，顶层 `apkrLength` 和 `apkLength` 分别为原始 APKR 和签名 APK 的总字节数，`frameCount`、`partCount` 为总帧数和分片数。`parts` 按 APK 输出顺序排列，每项包含下列字段。所有偏移从 0 开始，长度单位为字节。
+
+| 分片字段 | 含义 |
+| --- | --- |
+| `index`、`file` | 从 0 开始的序号和分片文件名，例如 `part-0000.apkr` |
+| `apkrLength` | 单片实际下载大小，包含该片的独立文件头 |
+| `apkOffset`、`apkLength` | 还原后在原 APK 中的起点和长度，写入区间为 `[apkOffset, apkOffset + apkLength)` |
+| `sourceOffset`、`sourceLength` | 这组帧在原始 APKR 中的起点和长度，不含分片文件头 |
+| `frameCount` | 该片包含的完整帧数 |
+
+每片还原得到原 APK 的一段字节，不能单独安装。顺序接入时，按 `index` 依次调用 `restoreSegment(input, output)`，共用同一个输出流。并发接入时，用下面的[分段接口](#3-分段还原)按 `apkOffset` 写入同一工作文件。所有片完成后再校验并交付整包。直接拼接带文件头的 `.apkr` 分片会产生无效的归档。
+
+Rust 服务端可用 [`plan_split`](src/packet/split.rs) 读取索引，再用 `SplitPart::write_to` 单独写出所需分片。规划和复制期间应保持源文件不变。分片过程不验证压缩数据的校验和，分发前应验证实际还原结果。
+
+### 选择 O2
+
+`-O2` 选择变换策略，`--level` 独立控制外层 Zstd 压缩级别。服务端可以为同一个 APK 生成两个候选包，按实际下载大小和目标设备耗时选择下发版本。下发前应校验还原结果。
+
+```sh
+tool=./target/release/storepack-apk
+for mode in O1 O2; do
+    "$tool" pack app.apk "app-$mode.apkr" "-$mode" --level 19 --threads 8
+    "$tool" restore "app-$mode.apkr" "checked-$mode.apk"
+    cmp app.apk "checked-$mode.apk" || exit 1
+done
+wc -c app-O1.apkr app-O2.apkr
+```
+
+Rust 接口 `pack` 和 `pack_with_options` 使用 O1。选择 O2 时调用 `pack_with_optimization`，客户端继续使用原有文件或流式接口。
+
+```rust
+use apk_replay::{Codec, Optimization, PackOptions};
+
+let server = Codec::for_packing(8)?;
+let (wire, stats) = server.pack_with_optimization(
+    &apk, PackOptions::default(), Optimization::O2,
+)?;
+```
+
+CLI 的 `structured_entries` 统计采用结构化分包的条目数，`structured_stored_entries` 是其中以 ZIP STORED 存储的条目数。直接压缩原字节的独立帧不计入这两个数。
+
+## 算法与文件格式
+
+[打包流程](#从打包到还原) · [O2 结构变换](#o2-怎样处理-dex-和-so) · [指令分列](#lz77-指令如何分列) · [分包边界](#如何选择分包边界) · [APKR 整体布局](#整体布局) · [分列帧布局](#分列帧的内部布局) · [并行和流式还原](#客户端如何并行和流式还原)
+
+### 从打包到还原
+
+APK 内的 DEX、资源或原生库经常已经按 ZIP DEFLATE 压缩。通用压缩器直接读取这些字节时，同一类信息散落在变长 Huffman 码和额外位中。默认 O1 拆开这一层，把统计性质接近的字段集中起来交给 Zstd。客户端拿到原 Huffman 表和原 LZ77 决策，能够重写签名时的比特流。
+
+```mermaid
+flowchart LR
+    A["已签名 APK<br/>读取 ZIP 目录"] --> X["O2 的 DEX / SO<br/>每个条目一帧"]
+    X --> W
+    A --> D["DEFLATE<br/>解开 Huffman<br/>分列 LZ77 指令"]
+    A --> R["其余字节<br/>含小 STORED"]
+    A --> S["大 STORED<br/>超过 8 MiB"]
+    D --> P["Zstd 试压<br/>选择布局和边界"]
     R --> P
-    S --> B["用 Zstd 按原序压缩<br/>整条目压成一帧<br/>或每 32 MiB 一帧"]
-    P --> W["APKR<br/>按原序封装"]
+    S --> B["整条目一帧或<br/>每 32 MiB 一帧"]
+    P --> W["APKR"]
     B --> W
-    W --> F["restoreFile<br/>按偏移并行读写"]
-    W --> I["restore<br/>并行解码，按序写出"]
-    F --> O["还原签名 APK<br/>逐字节一致"]
+    W --> F["restoreFile<br/>并行定位写"]
+    W --> I["restore<br/>并行解码<br/>按序写出"]
+    F --> O["签名 APK<br/>逐字节一致"]
     I --> O
     classDef wire fill:#e0f2fe,stroke:#0369a1,color:#082f49,stroke-width:2px
     class W wire
 ```
 
-服务端通过中央目录定位单卷 ZIP/ZIP64 中未加密、方法为 8 的条目。对可解析的 DEFLATE 流处理 stored、fixed Huffman 和 dynamic Huffman 三种块。ZIP 头、中央目录、签名块、对齐间隙、其他方法的数据以及无法解析的条目按原字节保留。跨块匹配只需要记下原长度和距离，整个过程都无需展开匹配引用的数据，也无需重新搜索 LZ77 匹配。[ZIP 解析](src/zip.rs) · [DEFLATE 实现](src/deflate.rs) · [RFC 1951](https://www.rfc-editor.org/rfc/rfc1951.html)
+O1 通过中央目录定位单卷 ZIP/ZIP64 中未加密、方法为 8 的条目。对可解析的 DEFLATE 流处理 stored、fixed Huffman 和 dynamic Huffman 三种块。ZIP 头、中央目录、签名块、对齐间隙、其他方法的数据以及无法解析的条目按原字节保留。跨块匹配只需要记下原长度和距离，整个过程都无需展开匹配引用的数据，也无需重新搜索 LZ77 匹配。[ZIP 解析](src/zip.rs) · [DEFLATE 实现](src/deflate.rs) · [RFC 1951](https://www.rfc-editor.org/rfc/rfc1951.html)
+
+### O2 怎样处理 DEX 和 SO
+
+O2 单独处理 ZIP 目录中非空、未加密且采用 STORED 或 DEFLATE 的 `.dex` 和 `.so` 条目。**每个入选条目的负载占一个独立的 Zstd 帧**，仍对应最终 APK 中一段连续的字节。不同条目可并行处理，其余资源、ZIP 头、对齐和签名数据沿用 O1。
+
+[DEX 字符串与索引示例](docs/o2.md#dex) · [ARM64 地址归一化示例](docs/o2.md#arm64-so) · [DEFLATE 重建示例](docs/o2.md#重建原始-deflate-流) · [开源实现与参考资料](docs/o2.md#开源实现与参考资料)
+
+**服务端**对比原有 ZIP 负载与结构化表示。纠错数据也计入下载大小。
+
+```mermaid
+flowchart LR
+    S["STORED 明文"] --> T["DEX 索引分列<br/>ARM64 地址变换"]
+    D["DEFLATE 负载"] --> P["展开匹配"]
+    P --> T
+    P --> C["原块信息<br/>预测与纠错"]
+    T --> Z["整帧试压<br/>逐字节验证"]
+    C --> Z
+    R["原 ZIP 负载"] --> Z
+    Z --> F["一个 Zstd 帧"]
+    classDef frame fill:#e0f2fe,stroke:#0369a1,color:#082f49
+    class F frame
+```
+
+**客户端**按帧类型选择还原路径。只有使用结构变换的 DEFLATE 条目需要重建压缩流。
+
+```mermaid
+flowchart LR
+    F["一个 Zstd 帧"] --> R["还原结构化数据"]
+    F --> A["直接解出原负载"]
+    R --> S["STORED<br/>写出明文"]
+    R --> D["DEFLATE<br/>校正 LZ77 决策<br/>按原码表写码"]
+    D --> O["原 APK 字节区间"]
+    S --> O
+    A --> O
+    classDef frame fill:#e0f2fe,stroke:#0369a1,color:#082f49
+    class F frame
+```
+
+- **DEX** 根据映射表识别字符串、类型、原型、字段、方法、类、注解引用、类数据和代码项。字符串共享前缀，能由字符串顺序推导的偏移可省略。指令和索引分列。当关联表都在本段内时，用代码项序号替代偏移，能确定接收者类型的字段和方法改用相对编号。跨段的记录和需要保留额外编码字节的区域可按原字节保存。[DEX 实现](src/structured/dex.rs) · [关联索引](src/structured/dex/linked.rs)
+- **ARM64 SO** 在小端 AArch64 ELF 的可执行区中归一化分支目标，试压重复目标字典，分离 ADRP 和配对指令的地址字段。可识别的 `.eh_frame` 记录单独分列。[ARM64 实现](src/structured/arm.rs)
+- **原压缩流重建** 只用于 ZIP DEFLATE。预测器在 32 KiB 历史范围内查找最多 16 个候选，预测字面量或匹配。遇到预测偏差就用纠错数据恢复原决策，必要时显式给出原距离和长度。编码保留两种长度 258 的写法、原始码表和填充位。客户端无需安装原 APK 打包器。[预测与纠错](src/deflate/predict.rs)
+- **批量建立匹配索引** 编码和还原共用同一个预测器。它在已展开的当前片段内每次索引 8 KiB，用连续 7 个字节算出 4 个相邻位置的哈希，再按原顺序更新索引。即使组内有哈希冲突，每个位置仍指向前一个同哈希的位置。预测只查询当前位置之前的历史，无需预读下一个网络分包。每个预测器的索引占 384 KiB，调度时为它预留 512 KiB。
+- **候选选择** 服务端比较结构变换与直接 Zstd 压缩的大小。普通条目按整帧选择。大条目先在帧内逐段试压，再比较整个文件的最终帧长。结构化候选必须用客户端还原路径与原 ZIP 负载逐字节比对。未支持的格式、机器类型或校验未通过的候选保留原负载并直接用 Zstd 压成一帧。O2 的整包大小不保证对每个应用都优于 O1。
+
+#### 怎样把指令和操作数分开
+
+相同的指令常因跳转位置或常量不同而只有几个比特不同。O2 保留指令顺序，把部分变化的字段集中存放。客户端根据保留下来的操作码选择对应的列，不需要逐条记录位置。
+
+```mermaid
+flowchart LR
+    A["B.EQ +3<br/>B.EQ −3"] --> B["保留操作码和条件<br/>清零 19 位偏移"]
+    A --> C["偏移单独存放<br/>ZigZag 值为 6 和 5"]
+    B --> D["按原顺序扫描操作码"]
+    C --> E["恢复偏移<br/>填回第 5 至 23 位"]
+    D --> E
+```
+
+- **DEX** 整帧可容纳关联表时，额外试压一套操作数布局。分支按类型和宽度分列，16 位跳转偏移用 ZigZag 和变长整数编码。部分常量、算术立即数、跳转表和数组数据另存。寄存器与操作码尽量留在一起。[DEX 操作数](src/structured/dex/operands.rs)
+- **ARM64 SO** 在分支字典与 ADRP 地址处理后依次试压四种布局。第一种分离条件跳转和剩余的直接跳转偏移，后三种逐步加上访存偏移、宽立即数和加减立即数。每个代码段记录启用哪些列及各列长度。还原时在同一次指令扫描中恢复这些字段和原地址。[ARM64 操作数](src/structured/arm/operands.rs)
+
+每种布局复用原来的 DEFLATE 纠错数据。服务端保留未分列的候选，按包含元数据的实际帧长选择，只有在帧长更小且满足客户端预算时才采用分列。此步骤不改变 APK 区间和 Zstd 帧的顺序。
+
+#### 大文件怎样保持单帧流式还原
+
+普通 DEX 或 SO 在预算内优先整帧处理。展开长度超过 12 MiB、原 DEFLATE 负载超过 8 MiB，或整帧工作缓冲超过最低预算时，改用**帧内分段**。外层 Zstd 历史在记录间连续，内层每段可以释放后再读下一段。
+
+```mermaid
+flowchart LR
+    subgraph Z["同一个 DEX 或 SO 的 Zstd 帧"]
+        direction LR
+        A["记录 1"] --> B["记录 2"] --> C["记录 3"]
+    end
+    A --> X["写入区间 1"]
+    B --> Y["写入区间 2"]
+    C --> U["写入区间 3"]
+    X --> Y --> U
+```
+
+对于采用结构化分段的条目，服务端以约 4 MiB 为目标分段。原 DEFLATE 块过大时，可以在两条完整指令之间切开。续段保留所需码表，跨段匹配直接记录长度和距离。如果边界落在一个字节中，该字节归后一段，已经确定的低位随后一段保存。客户端始终顺序交付该条目的字节，不需要回写前面的区间，也不需要完整文件大小的临时缓冲或辅助文件。[帧内记录](src/packet/streamed.rs)
 
 ### LZ77 指令如何分列
 
@@ -268,7 +444,7 @@ flowchart LR
     class Y,Q arranged
 ```
 
-较大区间先用页对齐样本筛选候选布局，再比较完整帧的大小。大 STORED 条目始终按原字节顺序交给 Zstd。[候选生成](src/packet_encode.rs) · [逆排列](src/packet.rs)
+较大区间先用页对齐样本筛选候选布局，再比较完整帧的大小。未采用 O2 结构变换的大 STORED 条目按原字节顺序交给 Zstd。[候选生成](src/packet_encode.rs) · [逆排列](src/packet.rs)
 
 ### 如何选择分包边界
 
@@ -294,7 +470,7 @@ flowchart LR
 
 三个区间分别压缩共 180 KiB。合并 AB 后再写 C 需要 170 KiB，**单独写 A，再合并 BC 只需 165 KiB**。这就是为什么要比较完整路径。
 
-记 `cost[i]` 为前 `i` 个区间的最小累计大小，`size` 为含帧头的实测字节数。初值 `cost[0] = 0`。每一步比较 `cost[i−1] + size(i)` 和 `cost[i−2] + size(i−1, i)`，仅当相邻区间允许合并且已试压时才考虑第二项。大 STORED 帧单独计算大小，不参与相邻合并。
+记 `cost[i]` 为前 `i` 个区间的最小累计大小，`size` 为含帧头的实测字节数。初值 `cost[0] = 0`。每一步比较 `cost[i−1] + size(i)` 和 `cost[i−2] + size(i−1, i)`，仅当相邻区间允许合并且已试压时才考虑第二项。大 STORED 帧和 O2 的 DEX、SO 帧独立保存，不参与相邻合并。
 
 ### APKR 文件结构
 
@@ -329,7 +505,7 @@ flowchart TB
     style C fill:transparent,stroke:#94a3b8
 ```
 
-帧头记录了压缩帧长，读完当前帧就到达下一个分包或文件末尾。没有大 STORED 条目的 APK 只生成常规分包。
+帧头记录了压缩帧长，读完当前帧就到达下一个分包或文件末尾。O2 的独立分包也遵循相同顺序。
 
 #### 分包类型与解码路径
 
@@ -343,6 +519,12 @@ flowchart LR
     R -->|"模式 64–67"| B["Zstd 解帧<br/>还原字节顺序"]
     R -->|"分列模式"| C["Zstd 解帧<br/>按列读取并重放 DEFLATE"]
     S -->|"模式 68"| D["按块解压 Zstd"]
+    P -->|"模式 69"| E["STORED 结构逆变换"]
+    P -->|"模式 70"| F["结构逆变换和原 DEFLATE 重建"]
+    P -->|"模式 71"| G["逐段还原 DEX 或 SO"]
+    E --> O
+    F --> O
+    G --> O
     A --> O["对应的 APK 字节区间"]
     B --> O
     C --> O
@@ -356,7 +538,12 @@ Zstd 帧带有内容长度和校验和。帧头中的多字节整数都按小端
 | 分包类型 | 帧头字段，按写入顺序排列 |
 | --- | --- |
 | 常规分包 | 模式 `u8`、APK 输出长度 `u32`、解帧长度 `u32`、压缩帧长 `u32` |
-| 大 STORED 分包 | 模式 `68`（`u8`）、APK 输出长度 `u64`、压缩帧长 `u64` |
+| 大文件直接压缩 | 模式 `68`（`u8`）、APK 输出长度 `u64`、压缩帧长 `u64` |
+| O2 直接结构变换 | 模式 `69`，与常规分包相同的三个长度字段 |
+| O2 原 DEFLATE 重建 | 模式 `70`，在常规分包头后追加展开长度 `u32` 和纠错区域长度 `u32`，共 21 字节 |
+| O2 帧内分段 | 模式 `71`（`u8`）、APK 输出长度 `u64`、解帧长度 `u64`、压缩帧长 `u64`，共 25 字节 |
+
+模式 71 解帧后按顺序读取各条记录。记录头为模式 `u8`、输出长度 `u32`、记录体长度 `u32`、展开长度 `u32`、纠错区域长度 `u32`。记录体可选原字节（0）、直接结构变换（69）或预测重建（70），内部不再嵌套 Zstd 帧。
 
 常规分包最多还原 8 MiB APK，解帧后的列数据最多 16 MiB。大 STORED 分包只携带一个条目或其连续切片。[分包格式](src/packet.rs) · [STORED 解帧](src/stored.rs) · [帧解码](src/decode.rs)
 
@@ -402,9 +589,9 @@ flowchart LR
 
 例如 `A B C D E M(3, 4)`，先独立拼出 `AB` 和 `CD`，合并为 `ABCD` 一次写入，再把 `E` 和匹配一起写入。四个字面量最多占 60 位。原序和分列布局都按这个顺序写回，不足四个的部分逐个处理。
 
-- **少读旁列。** 连续数与长度都能装进标签时直接取值。使用分列距离时，一次读取 8 个标签，按最高位的前缀和定位各自的低字节。剩下不足 8 个的距离逐个读取。[字段还原](src/tokens.rs)
-- **少算重复的编码。** 固定树复用长度表。动态树在块内匹配数达到 257 时预计算长度码和附加位，小块按需计算。长度 258 的两种写法仍分开处理。对已校验的距离，用前导零计数、移位和掩码计算距离符号和附加位，再从当前块的 Huffman 表取码字。[匹配回放](src/deflate.rs)
-- **减少写位次数。** 合写时只提交完整字节。输出区间剩余空间足够时一次写 8 字节，未满一字节的位留在累加器中。到达片段尾部时只写有效字节。[位写入器](src/bytes.rs)
+- **每批回放最多 8 个匹配。** O1 在标签里能直接读到连续数与长度时，无需访问旁列。使用分列距离时，一次读取 8 个标签，按最高位的前缀和定位各自的低字节。最后不足 8 个的距离逐个读取。两种情况都在同一个循环中按原顺序写码。[字段还原](src/tokens.rs) · [匹配回放](src/deflate.rs)
+- **复用长度码。** O1 和 O2 都把长度码、附加位和总位数放进一个 32 位表项。固定树复用长度表，动态树在块内匹配数达到 257 时建表，小块按需计算。长度 258 的两种写法仍分开处理。对已校验的距离，用前导零计数、移位和掩码计算距离符号和附加位，再从当前块的 Huffman 表取码字。[长度表](src/deflate.rs)
+- **按码长写位。** 输出区间至少还有 8 字节时，累加器最多保留 7 位。单个字面量最多 15 位，单独的匹配最多 48 位，都能直接放进一个 64 位整数。合写字面量和匹配时最多 63 位，仍需处理跨字情况。到达片段尾部时只写有效字节。[位写入器](src/bytes.rs)
 
 ### 客户端如何并行和流式还原
 
@@ -442,7 +629,7 @@ sequenceDiagram
 
 #### 顺序流式还原
 
-AAR 的 `restore(input, output)` 同步还原首包，随后由工作线程并行解码普通分包，调用线程按 APK 顺序写出。每帧解完就释放临时缓冲，等待写出的帧只占用输出缓冲。只要预算和并发名额允许，就能继续读入下一帧。遇到大 STORED 帧时，先写完前面的分包，再用两个 128 KiB 缓冲区逐块读写这一帧。[顺序流调度](src/packet.rs)
+AAR 的 `restore(input, output)` 同步还原首包，随后由工作线程并行解码普通分包，调用线程按 APK 顺序写出。每帧解完就释放临时缓冲，等待写出的帧只占用输出缓冲。只要预算和并发名额允许，就能继续读入下一帧。遇到大 STORED 帧时，先写完前面的分包，再用两个 128 KiB 缓冲区逐块读写这一帧。模式 71 也先排空前面的分包，再逐段解码并输出。[顺序流调度](src/packet.rs)
 
 ```mermaid
 sequenceDiagram
@@ -468,6 +655,11 @@ sequenceDiagram
 | 重排或分列包 | 解帧长度 + `max(压缩帧长, APK 输出长度)` |
 | 大 STORED 分包，文件接口 | 256 KiB 读写缓冲 + Zstd 窗口。超过共享预算时独占执行 |
 | 大 STORED 分包，流式接口 | 单独执行，使用 256 KiB 读写缓冲，另需 Zstd 窗口 |
+| O2 模式 69 | 解帧长度 + `max(压缩帧长, 输出长度 + 512 KiB)` |
+| O2 模式 70 | 取解帧、逆变换、重建三个阶段中的最大占用，最多 25 MiB |
+| O2 模式 71 | 按 16 MiB 记录工作区、8 MiB Zstd 窗口和 256 KiB 读写缓冲预留，共 24.25 MiB |
+
+模式 70 在逆变换完成后只保留展开内容和纠错数据，随后释放完整解帧缓冲，再申请 APK 输出缓冲。记压缩帧长为 `Z`、解帧长度为 `P`、展开长度为 `D`、纠错区域长度为 `C`、输出长度为 `A`。预留量为 `max(P + Z, P + D + max(C, 512 KiB), D + C + A + 512 KiB)`。
 
 在途分包数最多为 `min(2 × 工作线程数, 16)`。即使还有空闲线程，调度器也要等剩余预算足够才会提交下一帧。例如文件接口有 40 MiB 预算，三个在途分包各预留 12 MiB，下一个分包需要 8 MiB。
 
@@ -482,7 +674,11 @@ flowchart LR
     class D ready
 ```
 
-**分包预算默认为 40 MiB，最低 25 MiB。** 普通分包最多需要 16 MiB 指令缓冲和 8.03125 MiB 压缩数据缓冲，向上取整为 25 MiB。该预算足以调度任意一个合法普通分包。并发度仍取决于分包大小和完成顺序。进程 RSS 还包括线程栈、分配器和 Zstd 上下文。大 STORED 帧的窗口可达 128 MiB。还原无需辅助临时文件，落盘时须为最终 APK 预留空间。
+**共享分包预算默认 O1 为 40 MiB，O2 为 100 MiB，最低 25 MiB。** 文件和流式接口每次还原都从 40 MiB 开始，读到第一个 O2 结构化分包（模式 69、70 或 71）时将本次预算提高到 100 MiB。这个过程无需预扫描，也不会一次性分配全部预算。未采用结构化分包的输入始终使用 40 MiB。
+
+通过 CLI 的 `--buffer-mib`、Android 的 `setBufferBudgetMiB` 或 Rust 的 `Codec::with_stream_budget` 显式指定后，整个还原过程都使用指定值。例如显式设置 40 MiB 会让 O2 也按 40 MiB 调度。
+
+O1 普通分包最多需要 16 MiB 指令缓冲和 8.03125 MiB 压缩数据缓冲，向上取整为 25 MiB。O2 的单个结构化分包同样满足 25 MiB 的调度上限。并发度取决于分包大小和完成顺序。进程 RSS 还包括线程栈、分配器和 Zstd 上下文。大 STORED 帧的窗口可达 128 MiB。还原无需辅助临时文件，落盘时须为最终 APK 预留空间。
 
 ### 按包估算并发所需的预算
 
@@ -496,36 +692,41 @@ python3 scripts/apkr_budget.py ./packages --threads 4 --csv > budgets.csv
 - `worker_budget_mib` 按最不利的帧完成顺序估算。当未完成任务少于指定线程数、队列有空位且下一帧可并行时，这个预算足以继续提交任务。
 - `queue_budget_mib` 为填满整个调度队列预留空间，包括还未执行的任务。队列最多容纳 `min(2 × 线程数, 16)` 帧。
 
-文件接口允许非相邻帧同时在途。流式接口按序写出，先解完的帧会保留输出缓冲，首帧和大 STORED 帧同步执行。两项估算只覆盖分包调度，无法预测进程峰值内存或最快还原时间。商店可用默认值作为实测起点。
+文件接口允许非相邻帧同时在途。流式接口按序写出，先解完的帧会保留输出缓冲，首帧、大文件直接压缩帧及 O2 帧内分段模式同步执行。两项估算只覆盖分包调度，无法预测进程峰值内存或最快还原时间。商店可用默认值作为实测起点。
 
 ## 验证用例
 
 | 用例 | 检查内容 |
 | --- | --- |
-| [100 款签名 APK](benchmarks/android/cases.csv) | 用普通文件和管道分别还原，逐字节比对原 APK |
-| [74 个公开 DEFLATE 正例](tests/deflate/README.md) | 每条码流验证 36 种列布局，逐字节对照压缩数据，包括填充位 |
-| [真机结果复算](benchmarks/android/README.md) | 检查双机轮次、缓存驻留页和比对记录，复算还原耗时及峰值 RSS |
+| [100 款应用、两种输入](benchmarks/android/cases.csv) | 用 O1、O2 和 Zstd 分别还原，每种输入独立逐字节比对 |
+| [整包与分段](benchmarks/android/checks.csv) | 真机验证顺序输出、流式定位写和文件定位写，检查重组后的完整 APK |
+| [O2 冒烟测试](scripts/smoke.py) | 构造 STORED 与 DEFLATE 两类 DEX 和 ARM64 SO，验证结构化路径、分片清单及还原内容 |
+| [74 个公开 DEFLATE 正例](tests/deflate/README.md) | 每个样本验证 O1 的 36 种列布局和 O2 的预测重建，逐字节对照压缩数据，包括填充位 |
+| [真机结果复算](benchmarks/android/README.md) | 校验 O1、O2 的输入摘要、交错顺序和逐字节比对记录，复算包体与还原耗时 |
 
 [应用验证程序](benchmarks/android/verify_apps.py) · [DEFLATE 验证程序](tests/deflate/verify.py) · [基准报告生成器](benchmarks/android/report.py)
 
 ## 商店接入
 
-服务端用 CLI 将已签名的 APK 打包成 `.apkr`，发布到 CDN。Android 客户端通过一个 AAR 接入。**StorePack 提供两个还原接口，按安装器接收 APK 的方式选择。**
+服务端用 CLI 将已签名的 APK 打包成 `.apkr`，可直接发布到 CDN，也可以先用 `split` 生成分片。**Android SDK 提供两个整包接口和三个分段接口。**
 
 | Java 接口 | 适用场景 | 数据流向 |
 | --- | --- | --- |
 | `long restoreFile(File source, File target)` | 厂商极速安装，安装器能直接使用本地 APK 路径 | 已下载的 `.apkr` → 新的 `.apk` 文件 |
 | `long restore(InputStream source, OutputStream target)` | 使用 Android 安装会话，或需要边下载边还原 | 本地文件流或网络响应流 → 顺序写入目标流 |
+| `long restoreSegment(InputStream input, OutputStream output)` | 各分片顺序到达 | 单片输入流 → 共用输出流 |
+| `long restoreSegment(InputStream input, File target, long apkOffset)` | 多路下载，边下载边还原 | 单片输入流 → 工作文件指定区间 |
+| `long restoreFileSegment(File source, File target, long apkOffset)` | 分片已落盘，支持独立重试 | 单片 APKR 文件 → 工作文件指定区间 |
 
 即使 `.apkr` 已经下载到本地，也可以用 `restore` 直接写入 `PackageInstaller.Session`，省去先生成一份 APK 再复制到会话目录的步骤。
 
 ### 引入 AAR 并配置还原任务
 
-将 [StorePack Android AAR](android/demo/libs/storepack-android-0.7.1.aar) 放入应用模块的 `libs/` 目录，在 Gradle 中添加以下依赖。一个 AAR 覆盖 Android 7.0 及以上的 `armeabi-v7a` 和 `arm64-v8a`，已内置 Zstd 解码器。
+将 [StorePack Android 0.8.0 AAR](android/demo/libs/storepack-android-0.8.0.aar) 放入应用模块的 `libs/` 目录，在 Gradle 中添加以下依赖。一个 AAR 覆盖 Android 7.0 及以上的 `armeabi-v7a` 和 `arm64-v8a`，已内置 Zstd 解码器，同时支持 O1、O2 和分段还原。
 
 ```kotlin
 dependencies {
-    implementation(files("libs/storepack-android-0.7.1.aar"))
+    implementation(files("libs/storepack-android-0.8.0.aar"))
 }
 ```
 
@@ -542,12 +743,13 @@ import java.io.OutputStream;
 
 StorePack sdk = new StorePack.Builder()
         .setThreads(4)                    // 解码工作线程数，默认 4
-        .setBufferBudgetMiB(40)           // 在途分包共享预算，最低 25 MiB，默认 40 MiB
         .setMaxApkBytes(expectedApkBytes) // 允许输出的最大 APK 字节数
         .build();
 ```
 
-两个接口都是**同步阻塞调用**，请在工作线程执行。成功时返回实际写出的 APK 字节数。输出上限仅限制最大值，调用方仍需核对返回值。输入损坏、超出限制或读写出错时会抛出 `IOException`。
+不调用 `setBufferBudgetMiB` 时，SDK 自动选择分包预算，O1 为 40 MiB，O2 为 100 MiB。资源受限时可以调用 `setBufferBudgetMiB(40)` 为两种模式固定 40 MiB 的共享分包预算。
+
+所有接口都是**同步阻塞调用**，请在工作线程执行。成功时返回本次实际写出的 APK 字节数。输出上限仅限制最大值，调用方仍需核对返回值。输入损坏、超出限制或读写出错时会抛出 `IOException`。
 
 ### 1. restoreFile 还原到本地 APK
 
@@ -616,6 +818,51 @@ SDK 在调用线程上读写两个流，不主动刷新或关闭它们。调用�
 - **释放资源**时，使用 try-with-resources 关闭 `session`。仅关闭会话对象不会清除已写入的数据。
 
 [完整 Java 安装示例](android/examples/StoreInstall.java) · [参数与失败处理](android/README.md) · [Android APK 签名说明](https://source.android.com/docs/security/features/apksigning/v2)
+
+### 3. 分段还原
+
+**O2 推荐使用 `restoreSegment(InputStream, File, long)` 边下载边还原。** 服务端用 [`split`](#服务端分片下载) 生成分片和 `manifest.json`。下载器收到分片的 HTTP 响应头并确认响应有效后，即可将响应流交给 SDK。无需等整片下载完，也无需将 `.apkr` 分片先写到磁盘。
+
+**初始化一次。** 下载器从可信清单读取整包和分片信息，检查各片的 `apkOffset` 和 `apkLength` 连续、无重叠，合计恰好覆盖整包。新建下载任务时，在应用私有目录中创建工作文件并设置为原 APK 的长度。
+
+```java
+File workingApk = File.createTempFile("storepack-", ".apk.tmp", taskDir);
+try (java.io.RandomAccessFile file = new java.io.RandomAccessFile(workingApk, "rw")) {
+    file.setLength(manifest.apkLength);
+}
+```
+
+**每个分片在工作线程执行。** `responseBody` 是 `part.file` 对应的 HTTP 响应流，从分片首字节开始，在该片末尾返回 EOF。`part.apkOffset` 是还原后的 APK 写入位置，`part.apkLength` 是本次允许写入的最大字节数。
+
+```java
+StorePack partSdk = new StorePack.Builder()
+        .setThreads(2)
+        .setMaxApkBytes(part.apkLength)
+        .build();
+
+try (InputStream input = responseBody) {
+    long written = partSdk.restoreSegment(input, workingApk, part.apkOffset);
+    if (written != part.apkLength) throw new IOException("Incomplete part");
+}
+```
+
+各片可以并发下载、乱序完成。每次调用都有独立的线程池和分包预算，下载器应限制同时还原的分片数。仅在调用成功且长度吻合后标记该片完成。若下载中断，等待该次调用退出，再从该片开头重试并覆盖原区间。文件已预设长度，**所有分片完成且整包校验通过后**才能交付安装。
+
+**顺序写入安装会话。** 如果直接写入 `PackageInstaller.Session`，按 `index` 依次调用以下重载，保持 `sessionOutput` 打开，全部写完后再关闭并提交。失败时放弃未提交的会话。
+
+```java
+long n = partSdk.restoreSegment(partInput, sessionOutput);
+if (n != part.apkLength) throw new IOException("Incomplete part");
+```
+
+**还原已落盘分片。** 如果下载器已经保存了完整分片，使用文件接口写入同一工作文件。
+
+```java
+long n = partSdk.restoreFileSegment(partFile, workingApk, part.apkOffset);
+if (n != part.apkLength) throw new IOException("Incomplete part");
+```
+
+两个定位写入接口都直接使用已有工作文件，SDK 不更改文件长度，也不新建临时文件。[分段接入与重试](android/README.md#分段还原)
 
 应用商店接入、性能评估及集成支持可联系项目维护者，**微信 `zzj20010412zzh`**。
 

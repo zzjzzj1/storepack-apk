@@ -59,7 +59,7 @@ final class Benchmark {
 
     static final class Options {
         int threads = 4;
-        int budget = 40;
+        int budget; // Zero leaves the per-archive default to the SDK.
         int limitMiB = 4096;
         int rounds = 1;
         boolean stream;
@@ -96,8 +96,10 @@ final class Benchmark {
         this.options = options;
         this.progress = progress;
         maxBytes = options.limitMiB * MIB;
-        sdk = new StorePack.Builder().setThreads(options.threads)
-                .setBufferBudgetMiB(options.budget).setMaxApkBytes(maxBytes).build();
+        StorePack.Builder builder = new StorePack.Builder().setThreads(options.threads)
+                .setMaxApkBytes(maxBytes);
+        if (options.budget != 0) builder.setBufferBudgetMiB(options.budget);
+        sdk = builder.build();
     }
 
     private void checkCancelled() throws InterruptedIOException {

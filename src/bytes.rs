@@ -100,7 +100,7 @@ impl<'a> Bits<'a> {
         Ok(self.read((self.pos.wrapping_neg() & 7) as u8)? as u8)
     }
     pub fn bytes(&mut self, n: usize) -> Result<&'a [u8]> {
-        if self.pos % 8 != 0 {
+        if !self.pos.is_multiple_of(8) {
             return Err(invalid("unaligned read"));
         }
         let i = self.pos / 8;
@@ -134,22 +134,34 @@ impl<'a> Writer<'a> {
             used: 0,
         }
     }
-    #[inline]
+    #[inline(always)]
     pub fn put(&mut self, bits: u32, n: u8) -> Result<()> {
-        self.put_wide(u64::from(bits), n)
+        self.put_short(u64::from(bits), n)
+    }
+    // With a full word of output available at most seven bits are pending.
+    // A literal or an unfused match (at most 48 bits) cannot spill that word.
+    #[inline(always)]
+    pub fn put_short(&mut self, bits: u64, n: u8) -> Result<()> {
+        debug_assert!(n <= 56);
+        self.append::<false>(bits, n)
     }
     #[inline]
     pub fn put_wide(&mut self, bits: u64, n: u8) -> Result<()> {
         // One literal (15 bits) and a length/distance pair (48 bits) fit in a word.
+        self.append::<true>(bits, n)
+    }
+    #[inline(always)]
+    fn append<const MAY_SPILL: bool>(&mut self, bits: u64, n: u8) -> Result<()> {
         debug_assert!(n <= 63 && bits >> n == 0);
         let old = self.used;
         let word = self.acc | (bits << old);
         let used = old + n;
         if let Some(target) = self.out[self.pos..].first_chunk_mut::<8>() {
+            debug_assert!(old < 8);
             // Only complete bytes are committed. The next store can overlap the
             // rest of this word, but must stay inside this fragment's slice.
             *target = word.to_le_bytes();
-            if used < 64 {
+            if !MAY_SPILL || used < 64 {
                 self.pos += usize::from(used / 8);
                 self.acc = word >> (used & !7);
                 self.used = used & 7;
@@ -177,7 +189,7 @@ impl<'a> Writer<'a> {
         self.put(u32::from(value), n)
     }
     fn flush_bytes(&mut self) -> Result<()> {
-        if self.used % 8 != 0 {
+        if !self.used.is_multiple_of(8) {
             return Err(invalid("unaligned write"));
         }
         let n = usize::from(self.used / 8);
@@ -217,6 +229,33 @@ impl<'a> Writer<'a> {
 #[cfg(test)]
 mod tests {
     use super::Writer;
+
+    #[test]
+    fn short_codes_fit_with_every_carry_and_short_output_tail() {
+        for offset in 0..8u8 {
+            for width in 0..=56u8 {
+                let prefix = (1u32 << offset) - 1;
+                let bits = 0x00bc_1234_5678_9abcu64 & ((1u64 << width) - 1);
+                let expected = (u64::from(prefix) | (bits << offset)).to_le_bytes();
+                let n = usize::from((offset + width) / 8);
+                for size in [n, 8] {
+                    let mut out = [0xcc; 10];
+                    let mut writer = Writer::new(&mut out[1..1 + size]);
+                    writer.put(prefix, offset).unwrap();
+                    writer.put_short(bits, width).unwrap();
+                    if size == n {
+                        writer.finish_fragment().unwrap();
+                    } else {
+                        writer.put(0, 1).unwrap();
+                        writer.put_wide(0, 63 - offset - width).unwrap();
+                        writer.finish().unwrap();
+                    }
+                    assert_eq!(&out[1..1 + size], &expected[..size]);
+                    assert_eq!((out[0], out[1 + size]), (0xcc, 0xcc));
+                }
+            }
+        }
+    }
 
     #[test]
     fn fused_words_at_every_bit_offset_stay_in_the_fragment() {

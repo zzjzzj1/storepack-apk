@@ -50,7 +50,7 @@ impl<const N: usize> Book<N> {
         }
         Ok(c)
     }
-    #[inline]
+    #[inline(always)]
     pub fn write(&self, w: &mut Writer<'_>, symbol: usize) -> Result<()> {
         let c = self.code(symbol)?;
         w.put(u32::from(c.bits), c.len)

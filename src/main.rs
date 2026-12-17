@@ -1,4 +1,7 @@
-use apk_replay::{Codec, PackOptions};
+use apk_replay::{Codec, Optimization, PackOptions};
+#[path = "cli/split.rs"]
+mod split;
+
 use std::{
     env,
     error::Error,
@@ -12,25 +15,29 @@ const USAGE: &str = "\
 StorePack APK — lossless APK distribution for Android app stores
 
 Usage:
-  storepack-apk pack INPUT.apk OUTPUT.apkr [--threads N] [--level N] [--chunk-stored true|false]
+  storepack-apk pack INPUT.apk OUTPUT.apkr [-O1|-O2] [--threads N] [--level N] [--chunk-stored true|false]
+  storepack-apk split INPUT.apkr OUTPUT_DIR --parts N
   storepack-apk restore INPUT.apkr OUTPUT.apk [--threads N] [--max-bytes N] [--buffer-mib N]
 
+  -O1             Huffman-only transformation (default)
+  -O2             Also transform DEX and ARM64 SO, including STORED entries
   --threads N     Worker count (zero or omitted: pack auto, restore 4)
   --level N       Server-side Zstd compression level (default: 19)
-  --chunk-stored  Split STORED entries larger than 8 MiB into 32 MiB frames
+  --chunk-stored  Split ordinary STORED entries larger than 8 MiB into 32 MiB frames
                   (true, default), or encode one frame per large entry (false)
+  -n, --parts N   Split into N standalone APKR files and manifest.json without
+                  recompression (1 to the number of frames, inclusive)
   --max-bytes N   Maximum restored APK size in bytes (default: 4294967296 on 64-bit)
-  --buffer-mib N  Shared in-flight packet buffer budget in MiB (minimum: 25, default: 40)
+  --buffer-mib N  Fixed in-flight packet budget in MiB (minimum: 25)
+                  Default: 40 MiB for O1, 100 MiB from the first structured O2 frame
   -h, --help      Print help
   -V, --version   Print version
 
-Both commands create a new output file. An existing output is preserved.";
-fn temporary_output(path: &Path) -> io::Result<tempfile::NamedTempFile> {
-    let dir = path
-        .parent()
+Each command requires a new output path. An existing file or directory is preserved.";
+fn output_parent(path: &Path) -> &Path {
+    path.parent()
         .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    tempfile::NamedTempFile::new_in(dir)
+        .unwrap_or(Path::new("."))
 }
 fn run() -> Result<(), Box<dyn Error>> {
     let mut args = env::args_os().skip(1);
@@ -43,7 +50,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         println!("{USAGE}");
         return Ok(());
     }
-    if command != "pack" && command != "restore" {
+    if command != "pack" && command != "restore" && command != "split" {
         return Err(USAGE.into());
     }
     let input = args.next().ok_or(USAGE)?;
@@ -54,13 +61,32 @@ fn run() -> Result<(), Box<dyn Error>> {
     let input = PathBuf::from(input);
     let output = PathBuf::from(args.next().ok_or(USAGE)?);
     let mut threads = 0;
+    let mut parts = None;
     let mut pack = PackOptions::default();
+    let mut optimization = None;
     let mut budget = None;
     let mut limit = usize::try_from(4u64 << 30).unwrap_or(usize::MAX);
     while let Some(option) = args.next() {
+        if command == "pack" && (option == "-O1" || option == "-O2") {
+            if optimization.is_some() {
+                return Err("specify only one optimization level".into());
+            }
+            optimization = Some(if option == "-O2" {
+                Optimization::O2
+            } else {
+                Optimization::O1
+            });
+            continue;
+        }
         let value = args.next().ok_or(USAGE)?.into_string().map_err(|_| USAGE)?;
         match option.to_str() {
-            Some("--threads") => threads = value.parse()?,
+            Some("-n" | "--parts") if command == "split" => {
+                if parts.is_some() {
+                    return Err("specify --parts only once".into());
+                }
+                parts = Some(value.parse::<usize>()?);
+            }
+            Some("--threads") if command != "split" => threads = value.parse()?,
             Some("--level") if command == "pack" => pack.level = value.parse()?,
             Some("--chunk-stored") if command == "pack" => pack.chunk_stored = value.parse()?,
             Some("--max-bytes") if command == "restore" => limit = value.parse()?,
@@ -79,21 +105,37 @@ fn run() -> Result<(), Box<dyn Error>> {
         return Err(format!("output already exists: {}", output.display()).into());
     }
     let start = Instant::now();
+    if command == "split" {
+        let count = parts.ok_or("split requires --parts N")?;
+        let (input_bytes, output_bytes) = split::run(&input, &output, count)?;
+        println!(
+            "input_bytes={input_bytes} output_bytes={output_bytes} parts={count} seconds={:.4}",
+            start.elapsed().as_secs_f64()
+        );
+        return Ok(());
+    }
     let codec = match (command == "pack", budget) {
         (true, _) => Codec::for_packing(threads)?,
         (false, Some(n)) => Codec::with_stream_budget(threads, n)?,
         (false, None) => Codec::new(threads)?,
     };
     let input_bytes = fs::metadata(&input)?.len();
-    let mut temp = temporary_output(&output)?;
+    let mut temp = tempfile::NamedTempFile::new_in(output_parent(&output))?;
     let output_bytes = if command == "pack" {
         let data = fs::read(&input)?;
-        let (wire, stats) = codec.pack_with_options(&data, pack)?;
+        let policy = optimization.unwrap_or_default();
+        let (wire, stats) = codec.pack_with_optimization(&data, pack, policy)?;
         temp.write_all(&wire)?;
         println!(
             "groups={} deflate_entries={} transformed_entries={} plan_bytes={}",
             stats.groups, stats.deflate_entries, stats.transformed_entries, stats.plan_bytes
         );
+        if policy == Optimization::O2 {
+            println!(
+                "structured_entries={} structured_stored_entries={}",
+                stats.structured_entries, stats.structured_stored_entries
+            );
+        }
         wire.len()
     } else {
         let source = fs::File::open(input)?;

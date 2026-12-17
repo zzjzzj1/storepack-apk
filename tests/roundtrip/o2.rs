@@ -1,0 +1,379 @@
+use super::{deflate, packets, zip_named};
+use apk_replay::{Codec, Optimization, PackOptions, MIN_BUFFER_BUDGET};
+use std::io::{self, Read, Write};
+
+fn o2(codec: &Codec, apk: &[u8]) -> Vec<u8> {
+    codec
+        .pack_with_optimization(
+            apk,
+            PackOptions {
+                level: 3,
+                chunk_stored: false,
+            },
+            Optimization::O2,
+        )
+        .unwrap()
+        .0
+}
+
+#[test]
+fn opt_in_and_opaque_entries() {
+    let raw = b"unrelated payload".repeat(8000);
+    let compressed = deflate(&raw, 6);
+    let apk = zip_named(&[(8, &compressed, raw.len() as u32)], &[b"assets/data"]);
+    let c = Codec::new(2).unwrap();
+    let default = c.pack(&apk, 3).unwrap().0;
+    for policy in [Optimization::O1, Optimization::O2] {
+        let opts = PackOptions {
+            level: 3,
+            ..PackOptions::default()
+        };
+        assert_eq!(
+            c.pack_with_optimization(&apk, opts, policy).unwrap().0,
+            default
+        );
+    }
+    let bad = zip_named(
+        &[(8, &compressed, raw.len() as u32), (0, b"opaque", 6)],
+        &[b"assets/test.DEX", b"lib/arm64-v8a/test.so"],
+    );
+    let wire = o2(&c, &bad);
+    assert_eq!(
+        packets(&wire)
+            .iter()
+            .filter(|p| p.1 == compressed.len() || p.1 == 6)
+            .count(),
+        2
+    );
+    assert_eq!(c.restore(&wire, bad.len()).unwrap(), bad);
+}
+
+fn le32(data: &mut [u8], at: usize, n: usize) {
+    data[at..at + 4].copy_from_slice(&(n as u32).to_le_bytes());
+}
+fn dex(count: usize, tail: usize) -> Vec<u8> {
+    // A string-id table and MUTF-8 strings with long shared prefixes.
+    let mut d = vec![0; 112 + 4 * count];
+    d[..8].copy_from_slice(b"dex\n039\0");
+    le32(&mut d, 36, 112);
+    le32(&mut d, 40, 0x12345678);
+    le32(&mut d, 56, count);
+    le32(&mut d, 60, 112);
+    let strings = d.len();
+    for i in 0..count {
+        let at = d.len();
+        le32(&mut d, 112 + i * 4, at);
+        let s = format!(
+            "Lcom/example/package/Feature{:06}{};",
+            i,
+            "a".repeat(i % 29)
+        );
+        d.push(s.len() as u8);
+        d.extend(s.as_bytes());
+        d.push(0);
+    }
+    d.resize(d.len().next_multiple_of(4), 0);
+    let map = d.len();
+    le32(&mut d, 52, map);
+    d.extend(4u32.to_le_bytes());
+    for (id, n, at) in [
+        (0u32, 1, 0),
+        (1, count, 112),
+        (0x2002, count, strings),
+        (0x1000, 1, map),
+    ] {
+        d.extend(id.to_le_bytes());
+        d.extend((n as u32).to_le_bytes());
+        d.extend((at as u32).to_le_bytes());
+    }
+    let mut rng = 17u32;
+    for _ in 0..tail / 4 {
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        d.extend(rng.to_le_bytes());
+    }
+    let n = d.len();
+    le32(&mut d, 32, n);
+    d
+}
+
+fn arm64(words: usize) -> Vec<u8> {
+    // ELF64 with a single executable SHT_PROGBITS section. Multiple B/BL
+    // instructions share a destination; ADRP is immediately followed by ADD.
+    let mut d = vec![0; 192];
+    d[..6].copy_from_slice(b"\x7fELF\x02\x01");
+    d[18] = 183;
+    d[40] = 64;
+    d[58] = 64;
+    d[60] = 2;
+    d[128 + 4] = 1;
+    d[128 + 8] = 4;
+    d[128 + 24] = 192;
+    le32(&mut d, 128 + 32, words * 4);
+    for i in 0..words as u32 {
+        let w = match i % 6 {
+            0 => 0x9400_0000 | (0u32.wrapping_sub(i) & 0x03ff_ffff),
+            1 => 0x1400_0000 | (0u32.wrapping_sub(i) & 0x03ff_ffff),
+            2 => 0x9000_0001 | (((i >> 10) & 3) << 29),
+            3 => 0x9100_0021 | ((i & 4095) << 10),
+            4 => 0x9400_0000 | (4u32.wrapping_sub(i) & 0x03ff_ffff),
+            _ => 0xd65f_03c0,
+        };
+        d.extend(w.to_le_bytes());
+    }
+    d
+}
+
+fn check_all(codec: &Codec, apk: &[u8], wire: &[u8]) {
+    assert_eq!(codec.restore(wire, apk.len()).unwrap(), apk);
+    super::split::check_individual_frames(codec, apk, wire);
+    let mut dst = vec![0; apk.len()];
+    codec.restore_into(wire, &mut dst).unwrap();
+    assert_eq!(dst, apk);
+    assert_eq!(codec.restore_profiled(wire, apk.len()).unwrap().0, apk);
+    dst.clear();
+    codec.restore_stream(wire, &mut dst, apk.len()).unwrap();
+    assert_eq!(dst, apk);
+    #[cfg(unix)]
+    {
+        let mut source = tempfile::tempfile().unwrap();
+        source.write_all(wire).unwrap();
+        let mut file = tempfile::tempfile().unwrap();
+        assert_eq!(
+            codec.restore_file(&source, &file, apk.len()).unwrap(),
+            apk.len()
+        );
+        dst.clear();
+        file.read_to_end(&mut dst).unwrap();
+        assert_eq!(dst, apk);
+    }
+}
+
+#[test]
+fn real_filters_for_stored_and_deflated_dex_and_so() {
+    let d = dex(8000, 0);
+    let a = arm64(65000);
+    let zd = deflate(&d, 0);
+    let za = deflate(&a, 0);
+    let apk = zip_named(
+        &[
+            (0, &d, d.len() as u32),
+            (0, &a, a.len() as u32),
+            (8, &zd, d.len() as u32),
+            (8, &za, a.len() as u32),
+        ],
+        &[
+            b"classes.dex",
+            b"lib/arm64-v8a/a.so",
+            b"classes2.dex",
+            b"assets/OTHER.SO",
+        ],
+    );
+    let c = Codec::with_stream_budget(4, MIN_BUFFER_BUDGET).unwrap();
+    let wire = o2(&c, &apk);
+    let frames: Vec<_> = packets(&wire).into_iter().map(|v| (v.0, v.1)).collect();
+    for (mode, n) in [(69, d.len()), (69, a.len()), (70, zd.len()), (70, za.len())] {
+        assert!(
+            frames.contains(&(mode, n)),
+            "expected {mode}/{n}, got {frames:?}"
+        );
+    }
+    assert_eq!(wire, o2(&Codec::new(1).unwrap(), &apk));
+    check_all(&c, &apk, &wire);
+    assert!(c.restore(&wire, apk.len() - 1).is_err());
+    let mut corrupt = wire.clone();
+    let middle = corrupt.len() / 2;
+    corrupt[middle] ^= 0x40;
+    assert!(c
+        .restore_stream(&corrupt[..], io::sink(), apk.len())
+        .is_err());
+    assert!(c
+        .restore_stream(&wire[..wire.len() - 1], io::sink(), apk.len())
+        .is_err());
+}
+
+#[test]
+fn repeated_arm_opcodes_with_varying_displacements_use_operand_columns() {
+    let mut lib = arm64(32768);
+    let mut seed = 0x6456_8e47u32;
+    for (index, word) in lib[192..].as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        let offset = (seed & 127).wrapping_sub(64) & 0x7ffff;
+        let condition = (index % 14) as u32;
+        *word = (0x5400_0000 | (offset << 5) | condition).to_le_bytes();
+    }
+    let raw = deflate(&lib, 0);
+    let apk = zip_named(
+        &[(0, &lib, lib.len() as u32), (8, &raw, lib.len() as u32)],
+        &[b"lib/arm64-v8a/a.so", b"assets/b.so"],
+    );
+    let codec = Codec::with_stream_budget(4, MIN_BUFFER_BUDGET).unwrap();
+    let packed = o2(&codec, &apk);
+    let frames = packets(&packed);
+    assert_eq!(frames.len(), 5);
+    assert_eq!((frames[1].0, frames[3].0), (69, 70));
+    let plan = zstd::bulk::decompress(frames[1].2, 16 << 20).unwrap();
+    // The ELF header stays raw (tag 0, length 192), then follows split text.
+    let mut prefix = vec![0, 0xc0, 1];
+    prefix.extend_from_slice(&lib[..192]);
+    prefix.push(34);
+    assert!(plan.starts_with(&prefix));
+    assert_eq!(packed, o2(&Codec::new(1).unwrap(), &apk));
+    check_all(&codec, &apk, &packed);
+}
+
+#[test]
+fn large_entry_is_one_frame_and_emits_before_the_frame_is_complete() {
+    use std::cell::Cell;
+    let d = dex(2048, 13 << 20);
+    let apk = zip_named(&[(0, &d, d.len() as u32)], &[b"classes.dex"]);
+    let c = Codec::with_stream_budget(4, MIN_BUFFER_BUDGET).unwrap();
+    let wire = o2(&c, &apk);
+    let frames = packets(&wire);
+    assert_eq!(frames.len(), 3);
+    assert_eq!((frames[1].0, frames[1].1), (71, d.len()));
+    let frame_end = 16 + 13 + frames[0].2.len() + 25 + frames[1].2.len();
+    let read = Cell::new(0);
+    let mut early = false;
+    let mut consumed = 0;
+    struct Source<'a>(&'a [u8], &'a Cell<usize>);
+    impl Read for Source<'_> {
+        fn read(&mut self, dst: &mut [u8]) -> io::Result<usize> {
+            let k = dst.len().min(8191);
+            let n = self.0.read(&mut dst[..k])?;
+            self.1.set(self.1.get() + n);
+            Ok(n)
+        }
+    }
+    struct Output<F>(F);
+    impl<F: FnMut(&[u8])> Write for Output<F> {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            (self.0)(data);
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let sink = Output(|data: &[u8]| {
+        assert_eq!(data, &apk[consumed..consumed + data.len()]);
+        consumed += data.len();
+        if consumed > frames[0].1 && read.get() < frame_end {
+            early = true;
+        }
+    });
+    c.restore_stream(Source(&wire, &read), sink, apk.len())
+        .unwrap();
+    assert_eq!(consumed, apk.len());
+    assert!(early);
+    check_all(&c, &apk, &wire);
+}
+
+fn wire_record(mode: u8, data: &[u8], size: usize, plain: usize, corrections: usize) -> Vec<u8> {
+    let mut z = zstd::bulk::Compressor::new(1).unwrap();
+    z.include_checksum(true).unwrap();
+    let frame = z.compress(data).unwrap();
+    let mut wire = b"ZZJZZH01".to_vec();
+    wire.extend((size as u64).to_le_bytes());
+    wire.push(mode);
+    for n in [size, data.len(), frame.len()] {
+        if mode == 71 {
+            wire.extend((n as u64).to_le_bytes());
+        } else {
+            wire.extend((n as u32).to_le_bytes());
+        }
+    }
+    if mode == 70 {
+        wire.extend((plain as u32).to_le_bytes());
+        wire.extend((corrections as u32).to_le_bytes());
+    }
+    wire.extend(frame);
+    wire
+}
+
+#[test]
+fn malformed_inner_records_fail_before_allocating_oversized_buffers() {
+    let codec = Codec::with_stream_budget(4, MIN_BUFFER_BUDGET).unwrap();
+    let bad = |wire: &[u8]| {
+        assert!(codec.restore_stream(wire, io::sink(), 128).is_err());
+        assert!(codec.restore(wire, 128).is_err());
+    };
+    for body in [
+        vec![255, 1, 0],
+        vec![0, 0],
+        vec![13, 4, 0],
+        vec![0, 1, b'x', b'y'],
+        vec![14, 1, 1, 0],
+    ] {
+        bad(&wire_record(69, &body, 1, 0, 0));
+    }
+    for (plain, corr) in [(0, 0), (1, 128), (usize::from(u16::MAX), 1), (13 << 20, 1)] {
+        bad(&wire_record(70, &[0; 5], 1, plain, corr));
+    }
+    let record = |kind: u8, size: u32, plan: u32, plain: u32, corr: u32| {
+        let mut data = vec![kind];
+        for n in [size, plan, plain, corr] {
+            data.extend(n.to_le_bytes());
+        }
+        data.push(0x1f);
+        data
+    };
+    let raw = record(0, 1, 1, 0, 0);
+    let wire = wire_record(71, &raw, 1, 0, 0);
+    check_all(&codec, &[0x1f], &wire);
+    bad(&wire_record(
+        71,
+        &[raw.clone(), raw.clone()].concat(),
+        1,
+        0,
+        0,
+    ));
+    for body in [
+        vec![0; 16],
+        record(71, 1, 1, 0, 0),
+        record(0, 0, 0, 0, 0),
+        record(0, 2, 1, 0, 0),
+        record(69, 1, u32::MAX, 0, 0),
+        record(70, 1, 1, u32::MAX, 1),
+        record(70, 1, 1, 4, 5),
+    ] {
+        bad(&wire_record(71, &body, 1, 0, 0));
+    }
+    let mut corrupt = wire.clone();
+    *corrupt.last_mut().unwrap() ^= 1;
+    bad(&corrupt);
+    let mut repeated = wire.clone();
+    repeated.extend(&wire[41..]);
+    repeated[33..41].copy_from_slice(&((wire.len() as u64 - 41) * 2).to_le_bytes());
+    bad(&repeated);
+    for n in 0..wire.len() {
+        bad(&wire[..n]);
+    }
+}
+
+#[test]
+fn one_large_library_keeps_a_single_frame_in_both_zip_methods() {
+    let mut lib = arm64(64000);
+    lib.resize((12 << 20) + 123, 0);
+    let payload = deflate(&lib, 1);
+    let apk = zip_named(
+        &[(0, &lib, lib.len() as u32), (8, &payload, lib.len() as u32)],
+        &[b"lib/arm64-v8a/liba.so", b"lib/arm64-v8a/libb.so"],
+    );
+    let c = Codec::with_stream_budget(4, MIN_BUFFER_BUDGET).unwrap();
+    let wire = o2(&c, &apk);
+    let frames = packets(&wire);
+    assert_eq!(frames.len(), 5);
+    for (index, size) in [(1, lib.len()), (3, payload.len())] {
+        assert_eq!(frames[index].1, size);
+        assert!(matches!(frames[index].0, 68 | 71));
+    }
+    assert!(frames.iter().any(|p| p.0 == 71));
+    let mut dst = Vec::new();
+    c.restore_stream(wire.as_slice(), &mut dst, apk.len())
+        .unwrap();
+    assert_eq!(dst, apk);
+}

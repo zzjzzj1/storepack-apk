@@ -65,31 +65,48 @@ pub(crate) fn decode(
     output: usize,
     compressed: usize,
 ) -> Result<()> {
+    with_decoder(source, output, compressed, MAX_WINDOW_LOG, |decoder| {
+        let mut block = decode::buffer(BLOCK)?;
+        let mut left = output;
+        while left != 0 {
+            let n = left.min(block.len());
+            decoder.read_exact(&mut block[..n])?;
+            destination.write_all(&block[..n])?;
+            left -= n;
+        }
+        Ok(())
+    })
+}
+
+/// Read exactly one checksummed frame. The consumer must exhaust its decoded
+/// payload, including any inner record headers, before this call succeeds.
+pub(crate) fn with_decoder(
+    source: &mut impl Read,
+    output: usize,
+    compressed: usize,
+    max_window_log: u32,
+    consume: impl FnOnce(&mut dyn Read) -> Result<()>,
+) -> Result<()> {
     let mut prefix = [0; PREFIX];
     let prefix = &mut prefix[..compressed.min(PREFIX)];
     source.read_exact(prefix)?;
-    window_size(prefix, output)?;
+    if window_size(prefix, output)? > 1 << max_window_log {
+        return Err(invalid("streaming window exceeds packet limit"));
+    }
     let tail = source.take((compressed - prefix.len()) as u64);
     let input = decode::Buffered::new((&*prefix).chain(tail), BLOCK)?;
     let mut ctx = decode::context()?;
     ctx.init().map_err(decode::zstd_error)?;
-    ctx.set_parameter(DParameter::WindowLogMax(MAX_WINDOW_LOG))
+    ctx.set_parameter(DParameter::WindowLogMax(max_window_log))
         .map_err(decode::zstd_error)?;
     let mut decoder = zio::Reader::new(input, SingleFrame(ctx));
     decoder.set_single_frame();
-    let mut block = decode::buffer(BLOCK)?;
-    let mut left = output;
-    while left != 0 {
-        let n = left.min(block.len());
-        decoder.read_exact(&mut block[..n])?;
-        destination.write_all(&block[..n])?;
-        left -= n;
-    }
+    consume(&mut decoder)?;
     crate::require_eof(&mut decoder)?;
     let input = decoder.into_inner();
     let (prefix, tail) = input.get_ref().get_ref();
     if !input.buffer().is_empty() || !prefix.is_empty() || tail.limit() != 0 {
-        return Err(invalid("STORED packet must contain exactly one frame"));
+        return Err(invalid("streaming packet must contain exactly one frame"));
     }
     Ok(())
 }

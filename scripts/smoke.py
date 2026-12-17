@@ -1,7 +1,9 @@
 """Exercise the public CLI with a generated APK-shaped ZIP, suitable for release CI."""
 import argparse
 import filecmp
+import json
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 import zipfile
@@ -19,6 +21,81 @@ def make_fixture(path):
             entry.compress_type = method
             archive.writestr(entry, data)
         archive.comment = b'StorePack APK release fixture'
+
+
+def make_structured_fixture(path):
+    """DEX strings and AArch64 branch targets in both ZIP storage methods."""
+    count = 8000
+    dex = bytearray(112 + count * 4)
+    dex[:8] = b'dex\n039\0'
+    struct.pack_into('<II', dex, 36, 112, 0x12345678)
+    struct.pack_into('<II', dex, 56, count, 112)
+    strings = len(dex)
+    for i in range(count):
+        struct.pack_into('<I', dex, 112 + i * 4, len(dex))
+        name = f'Lcom/example/package/Feature{i:06d}{"a" * (i % 29)};'.encode('ascii')
+        dex.append(len(name))
+        dex.extend(name + b'\0')
+    dex.extend(bytes(-len(dex) % 4))
+    mapping = len(dex)
+    struct.pack_into('<I', dex, 52, mapping)
+    dex.extend(struct.pack('<I', 4))
+    for record in [(0, 1, 0), (1, count, 112), (0x2002, count, strings), (0x1000, 1, mapping)]:
+        dex.extend(struct.pack('<III', *record))
+    struct.pack_into('<I', dex, 32, len(dex))
+
+    # One executable ELF section with many calls to a common target.
+    words = 65000
+    elf = bytearray(192)
+    elf[:6] = b'\x7fELF\x02\x01'
+    elf[18], elf[40], elf[58], elf[60] = 183, 64, 64, 2
+    struct.pack_into('<IQQQQ', elf, 132, 1, 4, 0, 192, words * 4)
+    for i in range(words):
+        elf.extend(struct.pack('<I', 0x94000000 | (-i & 0x03ffffff)))
+    with zipfile.ZipFile(path, 'x') as archive:
+        for suffix, method in [('', zipfile.ZIP_STORED), ('2', zipfile.ZIP_DEFLATED)]:
+            for name, data in [(f'classes{suffix}.dex', dex),
+                               (f'lib/arm64-v8a/libdemo{suffix}.so', elf)]:
+                # Use real matches and Huffman blocks in the DEFLATE cases.
+                archive.writestr(zipfile.ZipInfo(name), data, compress_type=method, compresslevel=6)
+
+
+def pack_structured(binary, apk, wire):
+    make_structured_fixture(apk)
+    packed = subprocess.check_output(
+        [binary, 'pack', apk, wire, '-O2', '--level', '3', '--threads', '2'], text=True)
+    fields = dict(token.split('=', 1) for token in packed.split() if '=' in token)
+    if fields.get('structured_entries') != '4' or fields.get('structured_stored_entries') != '2':
+        raise RuntimeError('expected four structured entries, two STORED: ' + packed)
+
+
+def check_split(binary, apk, wire, directory):
+    parts = directory / 'parts'
+    subprocess.run([binary, 'split', wire, parts, '--parts', '3'], check=True)
+    meta = json.loads((parts / 'manifest.json').read_text())
+    if (meta['version'], meta['partCount'], len(meta['parts']), meta['apkLength'],
+            meta['apkrLength']) != (1, 3, 3, apk.stat().st_size, wire.stat().st_size):
+        raise RuntimeError('incorrect split manifest')
+    source, offset, frames = 16, 0, 0
+    with wire.open('rb') as packed, apk.open('rb') as expected:
+        packed.seek(source)
+        for i, part in enumerate(meta['parts']):
+            if (part['index'], part['sourceOffset'], part['apkOffset']) != (i, source, offset):
+                raise RuntimeError('non-contiguous part ranges')
+            segment = parts / part['file']
+            n = part['sourceLength']
+            if (part['frameCount'] <= 0 or part['apkrLength'] != n + 16
+                    or segment.stat().st_size != n + 16 or segment.read_bytes()[16:] != packed.read(n)):
+                raise RuntimeError('part does not contain the original frames')
+            out = directory / f'part-{i}.out'
+            subprocess.run([binary, 'restore', segment, out, '--buffer-mib', '25'], check=True)
+            if out.stat().st_size != part['apkLength'] or out.read_bytes() != expected.read(part['apkLength']):
+                raise RuntimeError('restored part differs from APK range')
+            source += n
+            offset += part['apkLength']
+            frames += part['frameCount']
+    if (source, offset, frames) != (meta['apkrLength'], meta['apkLength'], meta['frameCount']):
+        raise RuntimeError('part ranges do not cover the full source')
 
 
 def run(binary):
@@ -69,7 +146,13 @@ def run(binary):
             subprocess.run([binary, 'restore', wire, out, '--threads', '2'], check=True)
             if not filecmp.cmp(apk, out, shallow=False):
                 raise RuntimeError(f'STORED round trip failed for --chunk-stored {chunk}')
-        print('Byte-for-byte round trip passed.')
+        apk, wire, out = [Path(temp) / name for name in ('o2.apk', 'o2.apkr', 'o2.out')]
+        pack_structured(binary, apk, wire)
+        subprocess.run([binary, 'restore', wire, out], check=True)
+        if not filecmp.cmp(apk, out, shallow=False):
+            raise RuntimeError('structured round trip failed')
+        check_split(binary, apk, wire, Path(temp))
+        print('O1, O2 and split byte-for-byte round trips passed.')
 
 
 if __name__ == '__main__':

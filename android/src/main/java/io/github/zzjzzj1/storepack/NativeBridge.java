@@ -16,4 +16,9 @@ final class NativeBridge {
 
     static native long restore(InputStream source, OutputStream target, long limit,
                                int threads, long budget) throws IOException;
+
+    // Exactly one of stream and source is non-null.
+    static native long restoreSegment(InputStream stream, byte[] source, byte[] target,
+                                      long apkOffset, long limit, int threads, long budget)
+            throws IOException;
 }

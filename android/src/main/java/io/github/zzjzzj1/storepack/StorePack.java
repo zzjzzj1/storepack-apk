@@ -22,7 +22,8 @@ public final class StorePack {
     private final long bufferBudgetBytes;
     private final long maxApkBytes;
 
-    /** Uses 4 workers, a 40 MiB packet budget and a 4 GiB limit (4 GiB minus one byte on ARMv7). */
+    /** Uses 4 workers, automatic packet budgeting (O1 40 MiB, O2 100 MiB)
+     * and a 4 GiB output limit (4 GiB minus one byte on ARMv7). */
     public StorePack() {
         this(new Builder());
     }
@@ -61,6 +62,58 @@ public final class StorePack {
         return NativeBridge.restore(source, target, maxApkBytes, threads, bufferBudgetBytes);
     }
 
+    /**
+     * Restores one standalone APKR part from the split command through EOF.
+     * Append parts in manifest order when sharing an output stream. Neither
+     * stream is closed or flushed. A failed call may have written a prefix.
+     *
+     * @return number of APK bytes written for this part
+     * @throws IOException on stream, format or resource limit errors
+     */
+    public long restoreSegment(InputStream input, OutputStream output) throws IOException {
+        return restore(input, output);
+    }
+
+    /**
+     * Streams a standalone APKR part into an existing, pre-sized working file.
+     * The offset is in the restored APK. The SDK does not close the input,
+     * resize the file or publish it. Only disjoint ranges may run concurrently.
+     * Set maxApkBytes to the manifest's part length and check the return value.
+     * On failure, retry the entire part at the same offset.
+     *
+     * @return number of APK bytes written for this part
+     * @throws IllegalArgumentException if apkOffset is negative
+     * @throws IOException on invalid data, insufficient space in the target or I/O errors
+     */
+    public long restoreSegment(InputStream input, File target, long apkOffset) throws IOException {
+        Objects.requireNonNull(input, "input");
+        return restoreAt(input, null, target, apkOffset);
+    }
+
+    /**
+     * Restores a complete local APKR part using positioned file I/O. Source
+     * and target must be distinct regular files. The same sizing, concurrency
+     * and retry rules as restoreSegment(InputStream, File, long) apply.
+     *
+     * @return number of APK bytes written for this part
+     * @throws IllegalArgumentException if apkOffset is negative
+     * @throws IOException on invalid data, insufficient space in the target or I/O errors
+     */
+    public long restoreFileSegment(File source, File target, long apkOffset) throws IOException {
+        byte[] input = path(Objects.requireNonNull(source, "source"));
+        return restoreAt(null, input, target, apkOffset);
+    }
+
+    private long restoreAt(InputStream stream, byte[] source, File target, long apkOffset)
+            throws IOException {
+        if (apkOffset < 0) {
+            throw new IllegalArgumentException("apkOffset must be non-negative");
+        }
+        byte[] output = path(Objects.requireNonNull(target, "target"));
+        return NativeBridge.restoreSegment(stream, source, output, apkOffset, maxApkBytes,
+                                           threads, bufferBudgetBytes);
+    }
+
     // JNI's modified UTF-8 differs from Android file names for supplementary characters.
     private static byte[] path(File file) throws IOException {
         String name = file.getAbsolutePath();
@@ -73,7 +126,8 @@ public final class StorePack {
     /** Builds an immutable decoder configuration. Limits apply to each call. */
     public static final class Builder {
         private int threads = 4;
-        private int bufferBudgetMiB = 40;
+        // JNI treats zero as automatic. Passing 40 explicitly must stay fixed for O2.
+        private int bufferBudgetMiB;
         private long maxApkBytes = 4L << 30;
 
         /** Sets the number of decoding workers (1 to 16). */
@@ -85,7 +139,9 @@ public final class StorePack {
             return this;
         }
 
-        /** Sets the packet budget per call (minimum 25 MiB, default 40 MiB). */
+        /** Fixes the packet budget for O1 and O2 (minimum 25 MiB). Without this
+         * setting, each restore starts at 40 MiB and uses 100 MiB from its
+         * first structured O2 frame. This is not a process memory limit. */
         public Builder setBufferBudgetMiB(int mib) {
             if (mib < MIN_BUFFER_BUDGET_MIB) {
                 throw new IllegalArgumentException("bufferBudgetMiB must be at least "
@@ -95,7 +151,8 @@ public final class StorePack {
             return this;
         }
 
-        /** Caps the declared APK size before allocating output. ARMv7 caps this at 0xffffffffL. */
+        /** Caps bytes restored per call before writing. For split input, use the
+         * part's APK length, excluding its offset. ARMv7 caps this at 0xffffffffL. */
         public Builder setMaxApkBytes(long bytes) {
             if (bytes <= 0) {
                 throw new IllegalArgumentException("maxApkBytes must be positive");

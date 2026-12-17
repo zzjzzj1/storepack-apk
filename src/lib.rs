@@ -12,11 +12,14 @@ mod huffman;
 mod packet;
 mod packet_encode;
 mod stored;
+mod structured;
 mod tokens;
 mod zip;
 
 use bytes::{invalid, Result};
 use std::{io, time::Duration};
+
+pub use packet::split::{plan_split, SplitPart};
 
 /// Smallest supported in-flight packet budget, in bytes. This covers a 16 MiB
 /// plan plus the Zstd compression bound of an 8 MiB APK output packet.
@@ -24,7 +27,17 @@ pub const MIN_BUFFER_BUDGET: usize = 25 << 20;
 
 pub struct Codec {
     pool: rayon::ThreadPool,
-    stream_budget: usize,
+    stream_budget: packet::Budget,
+}
+
+/// Server compression policy. A decoder selects the inverse per packet.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Optimization {
+    /// Keep the original LZ77 decisions in columns.
+    #[default]
+    O1,
+    /// Also transform DEX and AArch64 ELF contents, with exact DEFLATE replay.
+    O2,
 }
 
 /// Server-side choices. The number of decoding workers is chosen by the client.
@@ -51,40 +64,48 @@ pub struct PackStats {
     pub deflate_entries: usize,
     pub transformed_entries: usize,
     pub plan_bytes: usize,
+    /// Entries encoded using the structured representation, including STORED.
+    pub structured_entries: usize,
+    pub structured_stored_entries: usize,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct RestoreProfile {
-    /// Wall time for Zstd decoding, measured separately from replay.
+    /// Wall time for Zstd decoding. This includes all work on streaming
+    /// frames, where decoding and replay are interleaved.
     pub zstd: Duration,
-    /// Wall time for replaying the decoded groups into the destination.
+    /// Wall time for replaying separately buffered groups into the destination.
     pub replay: Duration,
 }
 
 impl Codec {
-    /// A zero thread count selects four workers. The default restore budget is 40 MiB.
+    /// Zero selects four workers. The budget starts at 40 MiB per restore and
+    /// grows to 100 MiB on the first structured O2 frame.
     pub fn new(threads: usize) -> io::Result<Self> {
-        Self::with_stream_budget(threads, packet::DEFAULT_BUDGET)
+        Self::build(if threads == 0 { 4 } else { threads }, packet::Budget::Auto)
     }
     /// Create a server-side encoder pool. Zero lets Rayon select the worker count.
     pub fn for_packing(threads: usize) -> io::Result<Self> {
-        Self::build(threads, packet::DEFAULT_BUDGET)
+        Self::build(threads, packet::Budget::Auto)
     }
-    /// Limit shared in-flight packet buffers in bytes (minimum 25 MiB).
+    /// Fix the shared in-flight packet budget for both O1 and O2 (minimum 25 MiB).
     /// Smaller budgets return `InvalidInput` before any workers start. A STORED frame uses
     /// 256 KiB of I/O buffers plus its Zstd window (at most 128 MiB).
     /// File restore also accounts for windows when scheduling concurrent jobs.
     pub fn with_stream_budget(threads: usize, stream_budget: usize) -> io::Result<Self> {
-        Self::build(if threads == 0 { 4 } else { threads }, stream_budget)
-    }
-
-    fn build(threads: usize, stream_budget: usize) -> io::Result<Self> {
         if stream_budget < MIN_BUFFER_BUDGET {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "streaming buffer budget must be at least 25 MiB",
             ));
         }
+        Self::build(
+            if threads == 0 { 4 } else { threads },
+            packet::Budget::Fixed(stream_budget),
+        )
+    }
+
+    fn build(threads: usize, stream_budget: packet::Budget) -> io::Result<Self> {
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
             .build()
@@ -116,13 +137,29 @@ impl Codec {
         apk: &[u8],
         options: PackOptions,
     ) -> Result<(Vec<u8>, PackStats)> {
+        self.pack_with_optimization(apk, options, Optimization::O1)
+    }
+
+    /// Select a compression policy without changing the default packet format.
+    pub fn pack_with_optimization(
+        &self,
+        apk: &[u8],
+        options: PackOptions,
+        optimization: Optimization,
+    ) -> Result<(Vec<u8>, PackStats)> {
         if !zstd::compression_level_range().contains(&options.level) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "unsupported Zstd level",
             ));
         }
-        packet_encode::pack(apk, options.level, options.chunk_stored, &self.pool)
+        packet_encode::pack(
+            apk,
+            options.level,
+            options.chunk_stored,
+            optimization,
+            &self.pool,
+        )
     }
 
     /// Inflate the columns and replay groups into disjoint APK slices.
@@ -185,13 +222,19 @@ mod tests {
     fn restore_defaults_and_explicit_limits() {
         let defaults = Codec::new(0).unwrap();
         assert_eq!(defaults.threads(), 4);
-        assert_eq!(defaults.stream_budget, 40 << 20);
+        let mut budget = defaults.stream_budget;
+        assert_eq!(budget.for_mode(0), 40 << 20);
+        assert_eq!(budget.for_mode(packet::PREDICTED), 100 << 20);
+        assert_eq!(budget.for_mode(0), 100 << 20);
+        let mut next_restore = defaults.stream_budget;
+        assert_eq!(next_restore.for_mode(0), 40 << 20);
 
         let bound = packet::MAX_PLAN + zstd::zstd_safe::compress_bound(packet::MAX_OUTPUT);
         assert_eq!(MIN_BUFFER_BUDGET, bound.next_multiple_of(1 << 20));
         let custom = Codec::with_stream_budget(2, 25 << 20).unwrap();
         assert_eq!(custom.threads(), 2);
-        assert_eq!(custom.stream_budget, 25 << 20);
+        let mut budget = custom.stream_budget;
+        assert_eq!(budget.for_mode(packet::PREDICTED), 25 << 20);
         assert_eq!(Codec::with_stream_budget(0, 25 << 20).unwrap().threads(), 4);
         for bytes in [0, 24 << 20, MIN_BUFFER_BUDGET - 1] {
             let err = Codec::with_stream_budget(4, bytes).err().unwrap();

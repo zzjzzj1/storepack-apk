@@ -1,7 +1,9 @@
 //! Forward-only packets. Each frame and all information needed to replay it
 //! precede the next packet; neither a seek nor a scratch file is needed.
 use crate::bytes::{invalid, Result};
-use crate::{decode, format, stored, tokens::Filters, RestoreProfile};
+use crate::{
+    decode, deflate, format, stored, structured, tokens::Filters, RestoreProfile, MIN_BUFFER_BUDGET,
+};
 use memmap2::MmapMut;
 use rayon::{prelude::*, ThreadPool};
 use std::collections::VecDeque;
@@ -10,14 +12,52 @@ use std::ops::{Deref, DerefMut};
 use std::sync::mpsc::{self, Receiver};
 use std::time::Instant;
 
+pub(crate) mod split;
+pub(crate) mod streamed;
+
 pub(crate) const MAGIC: &[u8; 8] = b"ZZJZZH01";
+pub(crate) const ARCHIVE_HEADER: usize = MAGIC.len() + 8;
+
+pub(crate) fn write_header(dst: &mut impl Write, output: u64) -> Result<()> {
+    dst.write_all(MAGIC)?;
+    dst.write_all(&output.to_le_bytes())
+}
+
 pub(crate) const STORED: u8 = 68;
+pub(crate) const STRUCTURED: u8 = 69;
+pub(crate) const PREDICTED: u8 = 70;
+pub(crate) const STREAMED: u8 = 71;
 pub(crate) const STORED_CHUNK: usize = 32 << 20;
 pub(crate) const TARGET: usize = 2 << 20;
 pub(crate) const MAX_OUTPUT: usize = 8 << 20;
+pub(crate) const MAX_PLAIN: usize = 12 << 20;
 pub(crate) const MAX_PLAN: usize = 16 << 20;
-pub(crate) const DEFAULT_BUDGET: usize = 40 << 20;
 const HEADER: usize = 13;
+const PREDICTED_HEADER: usize = 21;
+const STREAM_HEADER: usize = 25;
+
+/// The archive has no global O2 flag. Detect structured frames while reading
+/// their headers, without a pre-scan or buffering the input. Each restore uses
+/// its own copy so a reused Codec cannot carry a larger budget into another APK.
+#[derive(Clone, Copy)]
+pub(crate) enum Budget {
+    Auto,
+    Fixed(usize),
+}
+
+impl Budget {
+    pub(crate) fn for_mode(&mut self, mode: u8) -> usize {
+        match *self {
+            Self::Fixed(bytes) => bytes,
+            Self::Auto if matches!(mode, STRUCTURED | PREDICTED | STREAMED) => {
+                const O2: usize = 100 << 20;
+                *self = Self::Fixed(O2);
+                O2
+            }
+            Self::Auto => 40 << 20,
+        }
+    }
+}
 
 /// Large packet buffers go directly back to the OS when an ordered write
 /// completes. Per-thread allocator caches otherwise retain old packet sizes.
@@ -58,50 +98,74 @@ pub(crate) struct Info {
     pub output: usize,
     pub plan: usize,
     pub compressed: usize,
+    /// Plaintext scratch for a predicted DEFLATE fragment only.
+    pub plain: usize,
+    /// Number of leading plan bytes needed after undoing the structured transform.
+    pub corrections: usize,
 }
 impl Info {
     pub fn header_len(self) -> usize {
-        if self.mode == STORED {
-            17
-        } else {
-            HEADER
+        match self.mode {
+            STORED => 17,
+            PREDICTED => PREDICTED_HEADER,
+            STREAMED => STREAM_HEADER,
+            _ => HEADER,
         }
     }
     pub fn write(self, out: &mut Vec<u8>) {
         out.push(self.mode);
-        if self.mode == STORED {
+        if self.streaming() {
             out.extend_from_slice(&(self.output as u64).to_le_bytes());
+            if self.mode == STREAMED {
+                out.extend_from_slice(&(self.plan as u64).to_le_bytes());
+            }
             out.extend_from_slice(&(self.compressed as u64).to_le_bytes());
             return;
         }
         for n in [self.output, self.plan, self.compressed] {
             out.extend_from_slice(&(n as u32).to_le_bytes());
         }
+        if self.mode == PREDICTED {
+            out.extend_from_slice(&(self.plain as u32).to_le_bytes());
+            out.extend_from_slice(&(self.corrections as u32).to_le_bytes());
+        }
     }
     pub(super) fn read(source: &mut impl Read, remaining: usize) -> Result<Self> {
-        let mut h = [0; 17];
+        let mut h = [0; STREAM_HEADER];
         source.read_exact(&mut h[..HEADER])?;
-        if h[0] == STORED {
-            source.read_exact(&mut h[HEADER..])?;
+        if matches!(h[0], STORED | STREAMED) {
+            let size = if h[0] == STORED { 17 } else { STREAM_HEADER };
+            source.read_exact(&mut h[HEADER..size])?;
             let length = |p: &[u8]| {
                 usize::try_from(u64::from_le_bytes(p.try_into().unwrap()))
-                    .map_err(|_| invalid("STORED frame length is not addressable"))
+                    .map_err(|_| invalid("streaming frame length is not addressable"))
             };
             let output = length(&h[1..9])?;
-            let compressed = length(&h[9..17])?;
+            let plan = if h[0] == STORED {
+                output
+            } else {
+                length(&h[9..17])?
+            };
+            let compressed = length(&h[size - 8..size])?;
             if output == 0
                 || output > remaining
+                || plan == 0
                 || compressed == 0
-                || compressed > zstd::zstd_safe::compress_bound(output)
+                || compressed > zstd::zstd_safe::compress_bound(plan)
             {
-                return Err(invalid("invalid STORED frame lengths"));
+                return Err(invalid("invalid streaming frame lengths"));
             }
             return Ok(Self {
-                mode: STORED,
+                mode: h[0],
                 output,
-                plan: output,
+                plan,
                 compressed,
+                plain: 0,
+                corrections: 0,
             });
+        }
+        if h[0] == PREDICTED {
+            source.read_exact(&mut h[HEADER..PREDICTED_HEADER])?;
         }
         let n = |i| u32::from_le_bytes(h[i..i + 4].try_into().unwrap()) as usize;
         let i = Self {
@@ -109,19 +173,27 @@ impl Info {
             output: n(1),
             plan: n(5),
             compressed: n(9),
+            plain: n(13),
+            corrections: n(17),
+        };
+        let bound = if matches!(i.mode, STRUCTURED | PREDICTED) {
+            i.plan
+        } else {
+            i.plan.min(i.output)
         };
         if i.output == 0
-            || i.output > MAX_OUTPUT
+            || i.output > i.output_limit()
             || i.output > remaining
             || i.plan == 0
             || i.plan > MAX_PLAN
             || i.compressed == 0
-            || i.compressed > zstd::zstd_safe::compress_bound(i.plan.min(i.output))
+            || i.compressed > zstd::zstd_safe::compress_bound(bound)
         {
             return Err(invalid("invalid packet lengths"));
         }
         match i.mode {
             0 | 64..=67 if i.plan == i.output => (),
+            STRUCTURED | PREDICTED if i.fits_structured() => (),
             1..=63 if i.plan >= format::TABLE_BYTES => {
                 Filters::parse(i.mode)?;
             }
@@ -129,21 +201,59 @@ impl Info {
         }
         Ok(i)
     }
+    fn streaming(self) -> bool {
+        matches!(self.mode, STORED | STREAMED)
+    }
+    fn output_limit(self) -> usize {
+        if self.mode == STRUCTURED {
+            MAX_PLAIN
+        } else {
+            MAX_OUTPUT
+        }
+    }
+    pub fn fits_structured(self) -> bool {
+        self.output > 0
+            && self.output <= self.output_limit()
+            && self.corrections <= self.plan
+            && (self.mode != PREDICTED || self.corrections > 0)
+            && self.plan > 0
+            && self.plan <= MAX_PLAN
+            && self.plain <= MAX_PLAIN
+            && self.memory() <= MIN_BUFFER_BUDGET
+    }
     pub(super) fn memory(self) -> usize {
         if self.mode == STORED {
             stored::IO_BYTES
+        } else if self.mode == STREAMED {
+            streamed::RESERVATION
         } else if self.mode == 0 {
             self.compressed + self.output
+        } else if self.mode == STRUCTURED {
+            self.plan + self.compressed.max(self.output + structured::SCRATCH)
+        } else if self.mode == PREDICTED {
+            // These three peaks correspond to decode_owned below. In
+            // particular the DEX plan and APK output never coexist.
+            let inflate = self.plan + self.compressed;
+            let transform = self.plan + self.plain + self.corrections.max(structured::SCRATCH);
+            let emit = self.plain + self.corrections + self.output + deflate::predict::TABLE_BYTES;
+            inflate.max(transform).max(emit)
         } else {
             self.plan + self.compressed.max(self.output)
         }
     }
-    fn validate(self, frame: &[u8]) -> Result<()> {
-        if self.mode == STORED {
-            stored::window_size(frame, self.output)?;
+    fn validate_prefix(self, prefix: &[u8]) -> Result<()> {
+        if self.streaming() {
+            let window = stored::window_size(prefix, self.plan)?;
+            if self.mode == STREAMED && window > 1 << streamed::WINDOW_LOG {
+                return Err(invalid("oversized structured window"));
+            }
         } else {
-            decode::validate_frame_header(frame, self.plan)?;
+            decode::validate_frame_header(prefix, self.plan)?;
         }
+        Ok(())
+    }
+    fn validate(self, frame: &[u8]) -> Result<()> {
+        self.validate_prefix(frame)?;
         if zstd::zstd_safe::find_frame_compressed_size(frame).ok() != Some(frame.len()) {
             return Err(invalid("packet must contain one complete frame"));
         }
@@ -159,11 +269,20 @@ impl Info {
                 shuffle(body, dst, self.mode, true);
                 Ok(())
             }
+            STRUCTURED => structured::restore(body, dst),
+            PREDICTED => {
+                let mut plain = Buffer::new(self.plain)?;
+                let (corrections, layout) = body.split_at(self.corrections);
+                structured::restore(layout, &mut plain)?;
+                deflate::predict::replay(corrections, &plain, dst)
+            }
             m => format::replay_plan(body, dst, Filters::parse(m)?),
         }
     }
-    fn decode(self, frame: &[u8], dst: &mut [u8]) -> Result<()> {
-        if matches!(self.mode, 0 | STORED) {
+    fn decode(self, mut frame: &[u8], mut dst: &mut [u8]) -> Result<()> {
+        if self.mode == STREAMED {
+            self.transfer(&mut frame, &mut dst)
+        } else if matches!(self.mode, 0 | STORED) {
             inflate_into(frame, dst)
         } else {
             let body = decode::inflate(frame, self.plan)?;
@@ -175,8 +294,21 @@ impl Info {
         let mut body = Buffer::new(self.plan)?;
         inflate_into(&frame, &mut body)?;
         drop(frame);
+        self.replay_owned(body)
+    }
+    fn replay_owned(self, body: Buffer) -> Result<Buffer> {
         if self.mode == 0 {
             return Ok(body);
+        }
+        if self.mode == PREDICTED {
+            let mut plain = Buffer::new(self.plain)?;
+            structured::restore(&body[self.corrections..], &mut plain)?;
+            let mut corrections = Buffer::new(self.corrections)?;
+            corrections.copy_from_slice(&body[..self.corrections]);
+            drop(body);
+            let mut dst = Buffer::new(self.output)?;
+            deflate::predict::replay(&corrections, &plain, &mut dst)?;
+            return Ok(dst);
         }
         let mut dst = Buffer::new(self.output)?;
         self.replay(&body, &mut dst)?;
@@ -190,6 +322,8 @@ impl Info {
     ) -> Result<()> {
         if self.mode == STORED {
             stored::decode(source, destination, self.output, self.compressed)
+        } else if self.mode == STREAMED {
+            streamed::restore(self, source, destination)
         } else {
             destination.write_all(&self.decode_owned(read_frame(source, self)?)?)
         }
@@ -314,8 +448,8 @@ impl<'a> Archive<'a> {
                 .par_iter()
                 .zip(chunks.par_iter_mut())
                 .map(|((i, src), dst)| {
-                    if i.mode == STORED {
-                        inflate_into(src, dst)?;
+                    if i.streaming() {
+                        i.decode(src, dst)?;
                         Ok(None)
                     } else {
                         decode::inflate(src, i.plan).map(Some)
@@ -419,14 +553,14 @@ pub(crate) fn restore_stream(
     mut source: impl Read,
     mut destination: impl Write,
     limit: usize,
-    budget: usize,
+    mut policy: Budget,
 ) -> Result<usize> {
     let size = read_header(&mut source, limit)?;
     let mut remaining = size;
     let synchronous = pool.current_num_threads() == 1 || pool.current_thread_index().is_some();
     while remaining != 0 {
         let info = Info::read(&mut source, remaining)?;
-        if info.memory() > budget {
+        if info.memory() > policy.for_mode(info.mode) {
             return Err(invalid("packet exceeds streaming buffer budget"));
         }
         info.transfer(&mut source, &mut destination)?;
@@ -447,17 +581,18 @@ pub(crate) fn restore_stream(
                 .map_err(|_| io::ErrorKind::OutOfMemory)?;
             while remaining != 0 {
                 let info = Info::read(&mut source, remaining)?;
+                let budget = policy.for_mode(info.mode);
                 let peak = info.memory();
                 if peak > budget {
                     return Err(invalid("packet exceeds streaming buffer budget"));
                 }
                 while !packets.pending.is_empty()
-                    && (info.mode == STORED || !packets.has_room(peak, budget, max_jobs))
+                    && (info.streaming() || !packets.has_room(peak, budget, max_jobs))
                 {
                     packets.collect(&finished, &mut destination, true)?;
                 }
                 remaining -= info.output;
-                if info.mode == STORED {
+                if info.streaming() {
                     info.transfer(&mut source, &mut destination)?;
                     continue;
                 }
@@ -491,8 +626,27 @@ pub(crate) fn restore_stream(
 
 #[cfg(test)]
 mod tests {
-    use super::{shuffle, Buffer, OrderedPackets};
+    use super::{shuffle, Budget, Buffer, OrderedPackets, PREDICTED, STORED, STREAMED, STRUCTURED};
     use std::{io, sync::mpsc};
+
+    #[test]
+    fn all_o2_modes_raise_only_the_automatic_budget() {
+        for structured in [STRUCTURED, PREDICTED, STREAMED] {
+            let mut auto = Budget::Auto;
+            for mode in 0..=STORED {
+                assert_eq!(auto.for_mode(mode), 40 << 20);
+            }
+            assert_eq!(auto.for_mode(structured), 100 << 20);
+            assert_eq!(auto.for_mode(STORED), 100 << 20);
+            assert_eq!(auto.for_mode(0), 100 << 20);
+            for mib in [25, 40, 80, 100, 128] {
+                let mut fixed = Budget::Fixed(mib << 20);
+                for mode in [0, structured, STORED, PREDICTED] {
+                    assert_eq!(fixed.for_mode(mode), mib << 20);
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_later_packet_releases_scratch_before_the_first_packet_is_ready() {
@@ -551,6 +705,8 @@ mod tests {
             output: n,
             plan: n,
             compressed: n - 1,
+            plain: 0,
+            corrections: 0,
         };
         let mut bytes = Vec::new();
         i.write(&mut bytes);

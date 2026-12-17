@@ -190,7 +190,7 @@ public final class MainActivity extends Activity {
         LinearLayout configHead = add(page, box(true), FULL, 46, 0);
         add(configHead, label("测试参数", 16, INK, true), 0, FULL, 1);
         maxBytes = add(configHead, new ButtonLink("", v ->
-                edit("单个 APK 还原上限（MiB）", state.options.limitMiB, 1, Integer.MAX_VALUE,
+                edit("单个 APK 还原上限（MiB）", state.options.limitMiB, 1, Integer.MAX_VALUE, false,
                         n -> state.options.limitMiB = n)), WRAP, FULL, 0);
         controls = add(page, box(false), FULL, WRAP, 0);
         controls.setBackground(shape(WHITE, 18));
@@ -368,7 +368,7 @@ public final class MainActivity extends Activity {
         button(plus, 0xffedf5f3, 10, v -> step(mem,1));
         button(value, Color.TRANSPARENT, 8, v -> edit(title,
                 mem ? state.options.budget : state.options.threads,
-                mem ? StorePack.MIN_BUFFER_BUDGET_MIB : 1, mem ? 4096 : 16, n -> {
+                mem ? StorePack.MIN_BUFFER_BUDGET_MIB : 1, mem ? 4096 : 16, mem, n -> {
                     if (mem) state.options.budget = n; else state.options.threads = n;
                 }));
         locks.add(minus);
@@ -378,22 +378,36 @@ public final class MainActivity extends Activity {
     }
 
     private void step(boolean mem, int sign) {
-        if (mem) state.options.budget = Math.max(StorePack.MIN_BUFFER_BUDGET_MIB,
-                Math.min(4096, state.options.budget + 8 * sign));
-        else state.options.threads = Math.max(1, Math.min(16, state.options.threads + sign));
+        if (mem) {
+            int old = state.options.budget;
+            state.options.budget = old == 0 ? (sign < 0 ? 40 : 100)
+                    : Math.max(StorePack.MIN_BUFFER_BUDGET_MIB, Math.min(4096, old + 8 * sign));
+        } else {
+            state.options.threads = Math.max(1, Math.min(16, state.options.threads + sign));
+        }
         changed();
     }
 
-    private void edit(String title, int initial, int low, int high, IntConsumer change) {
+    private void edit(String title, int initial, int low, int high, boolean allowAuto, IntConsumer change) {
         EditText input = new EditText(this);
         input.setInputType(InputType.TYPE_CLASS_NUMBER);
-        input.setText(String.valueOf(initial));
+        if (initial > 0) input.setText(String.valueOf(initial));
+        else input.setHint("自动");
         input.selectAll();
         LinearLayout content = box(false);
         content.setPadding(dp(24),dp(10),dp(24),0);
         content.addView(input);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setView(content)
-                .setNegativeButton("取消", null).setPositiveButton("确定", null).show();
+        AlertDialog.Builder editor = new AlertDialog.Builder(this).setTitle(title).setView(content)
+                .setNegativeButton("取消", null).setPositiveButton("确定", null);
+        if (allowAuto) {
+            editor.setNeutralButton("自动", (d, which) -> {
+                if (initial != 0) {
+                    change.accept(0);
+                    changed();
+                }
+            });
+        }
+        AlertDialog dialog = editor.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             int number;
             try { number = Integer.parseInt(input.getText().toString()); }
@@ -437,7 +451,7 @@ public final class MainActivity extends Activity {
         modes.select(opt.stream ? 1 : 0);
         rounds.select(opt.rounds == 1 ? 0 : opt.rounds / 2);
         threads.setText(String.valueOf(opt.threads));
-        budget.setText(String.valueOf(opt.budget));
+        budget.setText(opt.budget == 0 ? "自动" : String.valueOf(opt.budget));
         maxBytes.setText("输出上限 " + size(opt.limitMiB * Benchmark.MIB) + "  ›");
         metric(r == null ? null : r.sp, spValue, spSpeed);
         metric(r == null ? null : r.zstd, zValue, zSpeed);
@@ -485,7 +499,8 @@ public final class MainActivity extends Activity {
         if (r.sp != null) s.append("StorePack  ").append(BuildConfig.VERSION_NAME).append(" · ")
                 .append(state.options.stream ? "流式" : "文件").append(" · ")
                 .append(state.options.threads).append(" 线程 · ")
-                .append(state.options.budget).append(" MiB\n");
+                .append(state.options.budget == 0 ? "自动预算" : state.options.budget + " MiB")
+                .append('\n');
         if (r.zstd != null) s.append("Zstd JNI  ").append(BuildConfig.ZSTD_VERSION).append(" · 单流\n");
         if (state.pair()) {
             double pct = 100.0 * (1 - (double)state.sp.bytes / state.zstd.bytes);

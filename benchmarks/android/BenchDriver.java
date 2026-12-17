@@ -66,7 +66,7 @@ public final class BenchDriver implements Benchmark.Progress {
         Benchmark.Options opt = new Benchmark.Options();
         opt.stream = stream;
         opt.rounds = 1;
-        if (opt.threads != 4 || opt.budget != 40 || opt.limitMiB != 4096)
+        if (opt.threads != 4 || opt.budget != 0 || opt.limitMiB != 4096)
             throw new AssertionError("defaults");
         BenchDriver meter = new BenchDriver(file, args[2].equals("warm"));
         Benchmark task = new Benchmark(opt, dir, meter);

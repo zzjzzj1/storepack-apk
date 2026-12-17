@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run Java integration tests on a Mac/Linux JVM or an R8-optimized AAR on ART."""
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -10,7 +11,7 @@ import tempfile
 import zipfile
 
 from build import ABIS, HERE, ROOT, MAIN, LIB, archive
-from smoke import make_fixture
+from smoke import make_fixture, pack_structured
 
 
 def run(*args, cwd=ROOT, **kwargs):
@@ -19,6 +20,7 @@ def run(*args, cwd=ROOT, **kwargs):
 
 def fixtures(work):
     run('cargo', 'build', '--release', '--locked', '--bin', 'storepack-apk')
+    pack_structured(ROOT / 'target/release/storepack-apk', work / 'o2.apk', work / 'o2.apkr')
     for name in ('regular', 'stored'):
         apk, wire = work / f'{name}.apk', work / f'{name}.apkr'
         make_fixture(apk)
@@ -31,6 +33,16 @@ def fixtures(work):
         with wire.open('rb') as f:
             if f.read(8) != b'ZZJZZH01':
                 raise RuntimeError('Unexpected StorePack magic')
+    # Use the CLI's actual parts and APK ranges on both the JVM and ART.
+    for name in ('stored', 'o2'):
+        parts = work / f'{name}-parts'
+        run(ROOT / 'target/release/storepack-apk', 'split', work / f'{name}.apkr', parts,
+            '--parts', '3')
+        manifest = json.loads((parts / 'manifest.json').read_text())
+        with (work / f'{name}.ranges').open('w', encoding='ascii') as out:
+            for i, part in enumerate(manifest['parts']):
+                (parts / part['file']).rename(work / f'{name}-part-{i}.apkr')
+                print(part['apkOffset'], part['apkLength'], file=out)
 
 
 def javac(work, *args):
@@ -96,7 +108,9 @@ def device(work, aar, serial, abi, large):
     if not re.fullmatch(r'/data/local/tmp/storepack-test\.[A-Za-z0-9]{8}', remote):
         raise RuntimeError('Invalid test directory')
     try:
-        run(*adb, 'push', 'check.jar', LIB, 'regular.apk', 'regular.apkr', 'stored.apk', 'stored.apkr', remote + '/', cwd=work)
+        fixtures = sorted(p.name for p in work.iterdir()
+                          if p.is_file() and p.suffix in ('.apk', '.apkr', '.ranges'))
+        run(*adb, 'push', 'check.jar', LIB, *fixtures, remote + '/', cwd=work)
         run(*adb, 'shell', f'cd {remote} && chmod 400 check.jar {LIB} && '
             f'CLASSPATH={remote}/check.jar LD_LIBRARY_PATH={remote} '
             f'{process} -Djava.library.path={remote} /system/bin StorePackTest'

@@ -2,7 +2,7 @@
 use crate::bytes::{invalid, var, Result};
 use crate::deflate::{self, Fragment};
 use crate::packet::{self, Info, MAX_OUTPUT, MAX_PLAN, TARGET};
-use crate::{format, tokens, zip, PackStats};
+use crate::{format, structured, tokens, zip, Optimization, PackStats};
 use rayon::{prelude::*, ThreadPool};
 use std::ops::Range;
 
@@ -18,6 +18,7 @@ struct Group {
     estimate: usize,
     pieces: Vec<Piece>,
     stored: bool,
+    dedicated: Option<Encoded>,
 }
 struct Builder {
     groups: Vec<Group>,
@@ -31,6 +32,7 @@ impl Group {
             estimate: 0,
             pieces: Vec::new(),
             stored: false,
+            dedicated: None,
         }
     }
 }
@@ -69,6 +71,17 @@ impl Builder {
             self.flush();
         }
     }
+    fn dedicated(&mut self, id: usize, best: Candidate) {
+        self.flush();
+        self.current.end += best.info.output;
+        let entries = if matches!(best.info.mode, 0 | packet::STORED) {
+            Vec::new()
+        } else {
+            vec![id]
+        };
+        self.current.dedicated = Some(Encoded { best, entries });
+        self.flush();
+    }
     fn fragment(&mut self, entry: usize, f: Fragment) {
         let n = f.range.len();
         let estimate = 16 + f.columns.sizes().iter().sum::<usize>();
@@ -80,11 +93,16 @@ impl Builder {
     }
 }
 
+#[derive(Clone)]
 struct Candidate {
     info: Info,
     frame: Vec<u8>,
 }
 impl Candidate {
+    fn wire_len(&self) -> usize {
+        self.info.header_len() + self.frame.len()
+    }
+
     fn encode(
         z: &mut zstd::bulk::Compressor<'_>,
         mode: u8,
@@ -98,6 +116,8 @@ impl Candidate {
                 output,
                 plan: body.len(),
                 compressed: frame.len(),
+                plain: 0,
+                corrections: 0,
             },
             frame,
         })
@@ -117,9 +137,232 @@ impl Candidate {
         Ok(())
     }
 }
+#[derive(Clone)]
 struct Encoded {
     best: Candidate,
     entries: Vec<usize>,
+}
+
+// Each selected ZIP entry owns a single frame. Only its inner replay
+// records are subdivided when the complete layout exceeds a client limit.
+const STREAM_TARGET: usize = 4 << 20;
+
+fn direct_entry(z: &mut zstd::bulk::Compressor<'_>, src: &[u8]) -> Result<Candidate> {
+    let mode = if src.len() > MAX_OUTPUT {
+        packet::STORED
+    } else {
+        0
+    };
+    Candidate::encode(z, mode, src.len(), src)
+}
+
+fn structured_entry(entry: &zip::Entry, raw: &[u8], level: i32) -> Result<Candidate> {
+    let mut z = zstd::bulk::Compressor::new(level)?;
+    z.include_checksum(true)?;
+    let single =
+        entry.expanded <= packet::MAX_PLAIN as u64 && (entry.stored || raw.len() <= MAX_OUTPUT);
+    if !single {
+        z.window_log(packet::streamed::WINDOW_LOG)?;
+    }
+    let try_layout = |z: &mut zstd::bulk::Compressor<'_>| -> Result<Candidate> {
+        let kind = entry.kind.ok_or_else(|| invalid("missing entry kind"))?;
+        if entry.expanded > u32::MAX as u64 || entry.expanded > isize::MAX as u64 {
+            return Err(invalid("entry outside structured address space"));
+        }
+        if single {
+            if let Some(candidate) = prepare_structured(entry, raw, kind, z, false)? {
+                return Ok(candidate);
+            }
+            z.window_log(packet::streamed::WINDOW_LOG)?;
+        }
+        prepare_structured(entry, raw, kind, z, true)?
+            .ok_or_else(|| invalid("invalid stream record size"))
+    };
+    // Unsupported layouts and unusual machine types still get one direct
+    // Zstd frame. The ZIP payload is never rewritten by a standard deflater.
+    match try_layout(&mut z) {
+        Ok(candidate) => Ok(candidate),
+        Err(err) if err.kind() == std::io::ErrorKind::InvalidData => direct_entry(&mut z, raw),
+        Err(err) => Err(err),
+    }
+}
+
+// Verify the actual bounded-memory client path, including the Zstd frame
+// checksum, before admitting a new representation into a signed APK.
+struct Compare<'a>(&'a [u8]);
+impl std::io::Write for Compare<'_> {
+    fn write(&mut self, bytes: &[u8]) -> Result<usize> {
+        self.0 = self
+            .0
+            .strip_prefix(bytes)
+            .ok_or_else(|| invalid("structured replay differs from ZIP payload"))?;
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl Candidate {
+    // Test the entire frame with the same checksum, corrections and window as
+    // the baseline. A smaller column alone need not mean a smaller download.
+    fn consider_plan(&mut self, z: &mut zstd::bulk::Compressor<'_>, body: &[u8]) -> Result<()> {
+        let info = self.info;
+        if info.mode != packet::STREAMED && body.len() > MAX_PLAN {
+            return Ok(());
+        }
+        let mut other = Self::encode(z, info.mode, info.output, body)?;
+        other.info.plain = info.plain;
+        other.info.corrections = info.corrections;
+        if (info.mode == packet::STREAMED || other.info.fits_structured())
+            && other.wire_len() < self.wire_len()
+        {
+            *self = other;
+        }
+        Ok(())
+    }
+
+    fn arm_operands(&mut self, z: &mut zstd::bulk::Compressor<'_>, body: &[u8]) -> Result<()> {
+        use structured::arm::{split_operands, PROFILES};
+        for &profile in PROFILES {
+            let alternate = if self.info.mode == packet::STREAMED {
+                packet::streamed::map_records(body, |record, corrections| {
+                    split_operands(record, corrections, profile)
+                })?
+            } else {
+                split_operands(body, self.info.corrections, profile)?
+            };
+            if let Some(plan) = alternate {
+                self.consider_plan(z, &plan)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn verify(&self, original: &[u8]) -> Result<()> {
+        let mut check = Compare(original);
+        self.info.transfer(&mut self.frame.as_slice(), &mut check)?;
+        if !check.0.is_empty() {
+            return Err(invalid("short structured replay"));
+        }
+        Ok(())
+    }
+}
+
+fn prepare_structured(
+    entry: &zip::Entry,
+    raw: &[u8],
+    kind: structured::Kind,
+    z: &mut zstd::bulk::Compressor<'_>,
+    stream: bool,
+) -> Result<Option<Candidate>> {
+    let target = if stream {
+        STREAM_TARGET
+    } else {
+        packet::MAX_PLAIN + 1
+    };
+    let expanded;
+    let (data, pieces) = if entry.stored {
+        if raw.len() as u64 != entry.expanded {
+            return Err(invalid("inconsistent STORED sizes"));
+        }
+        let parts = (0..raw.len())
+            .step_by(target)
+            .map(|at| {
+                let range = at..(at + target).min(raw.len());
+                deflate::predict::Piece {
+                    range: range.clone(),
+                    plain: range,
+                    corrections: Vec::new(),
+                }
+            })
+            .collect();
+        (raw, parts)
+    } else {
+        let (bytes, parts) = deflate::predict::expand(raw, entry.expanded, target)?;
+        expanded = bytes;
+        (expanded.as_slice(), parts)
+    };
+    let layout = structured::Layout::parse(kind, data)?;
+    if !stream && pieces.len() != 1 {
+        return Ok(None);
+    }
+    let mut records = Vec::new();
+    for piece in pieces {
+        let src = &raw[piece.range];
+        let plain = piece.plain.len();
+        let corrections = piece.corrections.len();
+        let transformed = layout.encode(data, piece.plain.clone(), false)?;
+        let body = if entry.stored {
+            transformed
+        } else {
+            let mut body = piece.corrections;
+            body.extend(transformed);
+            body
+        };
+        let mode = if entry.stored {
+            packet::STRUCTURED
+        } else {
+            packet::PREDICTED
+        };
+        let mut candidate = Candidate::encode(z, mode, src.len(), &body)?;
+        if !entry.stored {
+            candidate.info.plain = plain;
+            candidate.info.corrections = corrections;
+        }
+        if !stream && !candidate.info.fits_structured() {
+            return Ok(None);
+        }
+        let direct = direct_entry(z, src)?;
+        if !stream {
+            // Never change a frame boundary to make an operand split fit.
+            if kind == structured::Kind::Dex {
+                let split = layout.encode(data, piece.plain, true)?;
+                if split != body[corrections..] && split.len() <= MAX_PLAN - corrections {
+                    let mut alternate = body[..corrections].to_vec();
+                    alternate.extend(split);
+                    candidate.consider_plan(z, &alternate)?;
+                }
+            } else {
+                candidate.arm_operands(z, &body)?;
+            }
+            if candidate.wire_len() >= direct.wire_len() {
+                return Ok(Some(direct));
+            }
+            candidate.verify(src)?;
+            return Ok(Some(candidate));
+        }
+        // Compare on the server, then concatenate uncompressed plans.
+        // No temporary per-record Zstd stream is sent to the device.
+        let info = Info {
+            compressed: 0,
+            ..candidate.info
+        };
+        if packet::streamed::fits(info) && candidate.frame.len() < direct.frame.len() {
+            packet::streamed::append(&mut records, info, &body)?;
+        } else {
+            packet::streamed::append(
+                &mut records,
+                Info {
+                    compressed: 0,
+                    ..direct.info
+                },
+                src,
+            )?;
+        }
+    }
+    let mut candidate = Candidate::encode(z, packet::STREAMED, raw.len(), &records)?;
+    if kind == structured::Kind::Arm64 {
+        candidate.arm_operands(z, &records)?;
+    }
+    // Per-record wins need not survive the final shared Zstd history.
+    // Retain streaming I/O even if a direct frame wins the whole entry.
+    let direct = Candidate::encode(z, packet::STORED, raw.len(), raw)?;
+    if candidate.wire_len() >= direct.wire_len() {
+        return Ok(Some(direct));
+    }
+    candidate.verify(raw)?;
+    Ok(Some(candidate))
 }
 
 fn raw_candidates(
@@ -279,15 +522,18 @@ fn encode_group(g: Group, apk: &[u8], level: i32, preferred: &[u8]) -> Result<En
 /// Evaluate single groups and neighboring pairs, then choose the smallest
 /// measured path. Keep the first packet independent for prompt first output.
 fn select_packets(
-    groups: &[Group],
+    groups: &mut [Group],
     apk: &[u8],
     level: i32,
     pool: &ThreadPool,
 ) -> Result<Vec<Encoded>> {
     let singles = pool.install(|| {
         groups
-            .par_iter()
-            .map(|g| encode_group(g.clone(), apk, level, &[]))
+            .par_iter_mut()
+            .map(|g| match g.dedicated.take() {
+                Some(p) => Ok(p),
+                None => encode_group(g.clone(), apk, level, &[]),
+            })
             .collect::<Result<Vec<_>>>()
     })?;
     let mut pairs = pool.install(|| {
@@ -299,8 +545,9 @@ fn select_packets(
                 }
                 let a = &groups[i - 1];
                 let b = &groups[i];
-                if a.stored
-                    || b.stored
+                // Dedicated and STORED frames contain no ordinary pieces.
+                if a.pieces.is_empty()
+                    || b.pieces.is_empty()
                     || b.end - a.start > MAX_OUTPUT
                     || a.estimate + b.estimate + format::TABLE_BYTES > MAX_PLAN
                 {
@@ -352,22 +599,38 @@ pub(crate) fn pack(
     apk: &[u8],
     level: i32,
     chunk_stored: bool,
+    optimization: Optimization,
     pool: &ThreadPool,
 ) -> Result<(Vec<u8>, PackStats)> {
-    let entries = zip::entries(apk, MAX_OUTPUT)?;
+    enum Prepared {
+        Dedicated(Candidate),
+        Ordinary(Vec<Fragment>),
+        Raw,
+    }
+    let entries = zip::entries(apk, MAX_OUTPUT, optimization == Optimization::O2)?;
     let stored = entries.iter().filter(|e| e.stored).count();
     let fragments = pool.install(|| {
         entries
             .par_iter()
-            .map(|e| {
-                if e.stored {
-                    None
-                } else {
-                    deflate::fragments(&apk[e.range.clone()], e.expanded, TARGET).ok()
-                }
+            .with_max_len(if optimization == Optimization::O2 {
+                4
+            } else {
+                usize::MAX
             })
-            .collect::<Vec<_>>()
-    });
+            .map(|e| {
+                let raw = &apk[e.range.clone()];
+                if e.kind.is_some() {
+                    return structured_entry(e, raw, level).map(Prepared::Dedicated);
+                }
+                if !e.stored {
+                    if let Ok(parts) = deflate::fragments(raw, e.expanded, TARGET) {
+                        return Ok(Prepared::Ordinary(parts));
+                    }
+                }
+                Ok(Prepared::Raw)
+            })
+            .collect::<Result<Vec<_>>>()
+    })?;
     let mut builder = Builder {
         groups: Vec::new(),
         current: Group::at(0),
@@ -375,40 +638,54 @@ pub(crate) fn pack(
     let mut pos = 0;
     for (id, (entry, parts)) in entries.iter().zip(fragments).enumerate() {
         let Range { start, end } = entry.range;
+        if entry.stored && end - start <= MAX_OUTPUT && matches!(parts, Prepared::Raw) {
+            continue;
+        }
         builder.raw(start - pos);
-        if entry.stored {
-            builder.stored(end - start, chunk_stored);
-        } else if let Some(parts) = parts {
-            for part in parts {
-                builder.fragment(id, part);
+        match parts {
+            Prepared::Dedicated(candidate) => builder.dedicated(id, candidate),
+            Prepared::Ordinary(parts) => {
+                for part in parts {
+                    builder.fragment(id, part);
+                }
             }
-        } else {
-            builder.raw(end - start);
+            Prepared::Raw if entry.stored => builder.stored(end - start, chunk_stored),
+            Prepared::Raw => builder.raw(end - start),
         }
         pos = end;
     }
     builder.raw(apk.len() - pos);
     builder.flush();
-    let packets = select_packets(&builder.groups, apk, level, pool)?;
+    let packets = select_packets(&mut builder.groups, apk, level, pool)?;
     let mut used = vec![false; entries.len()];
     let cap = packets
         .iter()
-        .try_fold(16usize, |n, p| {
+        .try_fold(packet::ARCHIVE_HEADER, |n, p| {
             n.checked_add(p.best.info.header_len())?
                 .checked_add(p.best.frame.len())
         })
         .ok_or_else(|| invalid("packet archive size overflow"))?;
     let mut wire = Vec::with_capacity(cap);
-    wire.extend_from_slice(packet::MAGIC);
-    wire.extend_from_slice(&(apk.len() as u64).to_le_bytes());
+    packet::write_header(&mut wire, apk.len() as u64)?;
     let mut stats = PackStats {
         groups: packets.len(),
         deflate_entries: entries.len() - stored,
         transformed_entries: 0,
         plan_bytes: 0,
+        structured_entries: 0,
+        structured_stored_entries: 0,
     };
     for p in packets {
         for id in p.entries {
+            if !used[id]
+                && matches!(
+                    p.best.info.mode,
+                    packet::STRUCTURED | packet::PREDICTED | packet::STREAMED
+                )
+            {
+                stats.structured_entries += 1;
+                stats.structured_stored_entries += usize::from(entries[id].stored);
+            }
             used[id] = true;
         }
         stats.plan_bytes = stats
@@ -418,7 +695,8 @@ pub(crate) fn pack(
         p.best.info.write(&mut wire);
         wire.extend_from_slice(&p.best.frame);
     }
-    stats.transformed_entries = used.iter().filter(|&&yes| yes).count();
+    stats.transformed_entries =
+        used.iter().filter(|&&yes| yes).count() - stats.structured_stored_entries;
     Ok((wire, stats))
 }
 
@@ -441,7 +719,7 @@ mod tests {
         ] {
             let original = fs::read(root.join(name)).unwrap();
             if !with_stored {
-                let entries = zip::entries(&original, MAX_OUTPUT).unwrap();
+                let entries = zip::entries(&original, MAX_OUTPUT, false).unwrap();
                 assert_eq!(entries.len(), 74);
                 for (i, entry) in entries.iter().enumerate() {
                     let raw = &original[entry.range.clone()];

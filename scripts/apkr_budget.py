@@ -16,6 +16,10 @@ MAGIC = b'ZZJZZH01'
 MIB = 1 << 20
 MIN_MIB = 25
 STORED = 68
+STRUCTURED = 69
+PREDICTED = 70
+STREAMED = 71
+TABLE_BYTES = 512 << 10
 IO_BYTES = 2 * (128 << 10)
 
 
@@ -24,6 +28,7 @@ class Frame:
     output: int
     peak: int
     stored: bool = False
+    streamed: bool = False
 
 
 def read_exact(src, n):
@@ -66,7 +71,12 @@ def read_archive(path):
             raise ValueError("invalid StorePack archive magic")
         while left:
             mode = read_exact(src, 1)[0]
-            if mode == STORED:
+            scratch = 0
+            if mode == STREAMED:
+                size, plan, compressed = struct.unpack('<QQQ', read_exact(src, 24))
+                if plan == 0:
+                    raise ValueError("empty structured stream")
+            elif mode == STORED:
                 size, compressed = struct.unpack('<QQ', read_exact(src, 16))
                 plan = size
             else:
@@ -74,18 +84,35 @@ def read_archive(path):
                 columns = (1 <= mode <= 63 and ((mode - 1) & 3) < 3
                            and (((mode - 1) >> 2) & 3) < 3 and plan >= 24)
                 plain = mode in (0, 64, 65, 66, 67) and size == plan
-                if not (columns or plain) or plan > 16 * MIB or size > 8 * MIB:
+                if mode == STRUCTURED:
+                    scratch = TABLE_BYTES
+                if mode == PREDICTED:
+                    expanded, corrections = struct.unpack('<II', read_exact(src, 8))
+                    if expanded > 12 * MIB or not 0 < corrections <= plan:
+                        raise ValueError("invalid predicted fragment")
+                size_limit = (12 if mode == STRUCTURED else 8) * MIB
+                if (not (columns or plain or mode in (STRUCTURED, PREDICTED))
+                        or not 0 < plan <= 16 * MIB or size > size_limit):
                     raise ValueError("invalid packet encoding or lengths")
-            n = min(size, plan)
+            n = plan if mode in (STRUCTURED, PREDICTED, STREAMED) else min(size, plan)
             bound = n + (n >> 8) + (max(0, (128 << 10) - n) >> 11)
             following = src.tell() + compressed
             if not 0 < size <= left or not 0 < compressed <= bound or following > end:
                 raise ValueError("invalid or truncated packet")
             if mode == STORED:
                 peak = IO_BYTES + zstd_window(read_exact(src, min(18, compressed)), size)
+            elif mode == STREAMED:
+                if zstd_window(read_exact(src, min(18, compressed)), plan) > 8 * MIB:
+                    raise ValueError("oversized structured window")
+                peak = IO_BYTES + (8 + 16) * MIB
+            elif mode == PREDICTED:
+                peak = max(plan + compressed, plan + expanded + max(corrections, TABLE_BYTES),
+                           expanded + corrections + size + TABLE_BYTES)
             else:
-                peak = compressed + size if mode == 0 else plan + max(compressed, size)
-            frames.append(Frame(size, peak, mode == STORED))
+                peak = compressed + size if mode == 0 else plan + max(compressed, size + scratch)
+            if mode != STORED and peak > MIN_MIB * MIB:
+                raise ValueError("oversized packet reservation")
+            frames.append(Frame(size, peak, mode == STORED, mode == STREAMED))
             left -= size
             src.seek(following)
         if src.tell() != end:
@@ -94,7 +121,7 @@ def read_archive(path):
 
 
 def stream_bounds(frames, workers, slots):
-    # First packet is synchronous. Each STORED packet drains the queue and
+    # First packet is synchronous. Each streaming frame drains the queue and
     # runs on its own. A finished packet stays queued until all earlier
     # packets have been written, retaining only its output.
     active = queued = 0
@@ -103,7 +130,7 @@ def stream_bounds(frames, workers, slots):
     if workers == 1:
         return active, queued, longest
     for frame in frames[1:]:
-        if frame.stored:
+        if frame.stored or frame.streamed:
             pending.clear()
             continue
         pending.append(frame)
@@ -150,6 +177,7 @@ def analyze(path, workers):
     for api, (active, queued, parallel) in [('file', file), ('stream', stream)]:
         yield dict(path=str(path), magic=MAGIC.decode("ascii"), api=api, threads=workers,
                    frames=len(frames), stored_frames=sum(f.stored for f in frames),
+                   streamed_frames=sum(f.streamed for f in frames),
                    max_parallel_frames=parallel, worker_budget_mib=budget_mib(active),
                    queue_budget_mib=budget_mib(queued))
 
@@ -174,7 +202,7 @@ def main():
                             writer.writeheader()
                         writer.writerow(row)
                     else:
-                        print(("{path} {magic} {api:6} | frames={frames} STORED={stored_frames}"
+                        print(("{path} {magic} {api:6} | frames={frames} STORED={stored_frames} O2-stream={streamed_frames}"
                                " | up to {max_parallel_frames}/{threads} workers"
                                " | worker budget={worker_budget_mib} MiB"
                                " | full queue={queue_budget_mib} MiB").format(**row))

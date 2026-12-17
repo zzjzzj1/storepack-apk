@@ -115,3 +115,27 @@ fn regular_file_does_not_allocate_a_stream_pre_read_buffer() {
     io::copy(&mut &dst, &mut out).unwrap();
     assert_eq!(out, expected);
 }
+
+#[test]
+fn prediction_table_allocation_is_fallible() {
+    // A complete fixed-Huffman empty block and the initial zero-length
+    // prediction run. The other four correction columns are empty.
+    let body = [1u8, 0, 1, 4, 3, 0, 0, 0, 1, 0, 0, 0, 0, 0];
+    let mut compressor = zstd::bulk::Compressor::new(1).unwrap();
+    compressor.include_checksum(true).unwrap();
+    let frame = compressor.compress(&body).unwrap();
+    let mut wire = b"ZZJZZH01".to_vec();
+    wire.extend(2u64.to_le_bytes());
+    wire.push(70);
+    for n in [2, body.len(), frame.len(), 0, body.len()] {
+        wire.extend((n as u32).to_le_bytes());
+    }
+    wire.extend(frame);
+    let codec = Codec::new(1).unwrap();
+    expect_oom(384 << 10, 1, || {
+        codec.restore_stream(&wire[..], io::sink(), 2)
+    });
+    let mut out = Vec::new();
+    codec.restore_stream(&wire[..], &mut out, 2).unwrap();
+    assert_eq!(out, [3, 0]);
+}
