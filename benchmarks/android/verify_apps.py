@@ -24,7 +24,7 @@ def equal(left, right):
 def check_file(path, case, key):
     h = hashlib.sha256()
     with path.open("rb") as handle:
-        if key in ("o1", "o2"):
+        if key in ("o1", "o2", "o3"):
             magic = handle.read(8)
             if magic != b"ZZJZZH01":
                 raise ValueError(f"Unexpected StorePack magic: {path}")
@@ -60,8 +60,10 @@ def verify(case, args):
         restored = Path(tmp) / "restored.apk"
         if args.repack:
             wire = Path(tmp) / "new.apkr"
-            subprocess.run([args.binary, "pack", apk, wire, "-" + args.mode.upper(), "--level", "19",
-                            "--chunk-stored", "true"], check=True, stdout=subprocess.DEVNULL)
+            options = (["--threads", "3", "--level", "22", "--frame-mib", "128"] if args.mode == "o3"
+                       else ["--level", "19", "--chunk-stored", "true"])
+            subprocess.run([args.binary, "pack", apk, wire, "-" + args.mode.upper(), *options],
+                           check=True, stdout=subprocess.DEVNULL)
         else:
             wire = (args.apkr_dir or args.data) / case["package"] / "store.apkr"
         check_file(wire, case, args.mode)
@@ -86,16 +88,18 @@ def main():
     parser.add_argument("--binary", type=Path, default=HERE.parents[1] / "target/release/storepack-apk")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--variant", choices=("original", "stored"), default="original")
-    parser.add_argument("--mode", choices=("o1", "o2"), default="o2")
+    parser.add_argument("--mode", choices=("o1", "o2", "o3"), default="o2")
     parser.add_argument("--buffer-mib", type=int)
     parser.add_argument("--package", action="append", help="Restrict to a package name, repeatable")
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--repack", action="store_true", help="Generate and check a new level 19 APKR")
+    source.add_argument("--repack", action="store_true",
+                        help="Repack with the selected benchmark settings and check the APKR")
     source.add_argument("--apkr-dir", type=Path, help="Separate <package>/store.apkr directory")
     parser.add_argument("--check-zstd", action="store_true", help="Also check <package>/base.apk.zst")
     args = parser.parse_args()
     args.binary = args.binary.resolve(strict=True)
-    with (HERE / "cases.csv").open(encoding="utf-8", newline="") as handle:
+    source_file = HERE / ("o3/sizes.csv" if args.mode == "o3" else "cases.csv")
+    with source_file.open(encoding="utf-8", newline="") as handle:
         cases = [row for row in csv.DictReader(handle) if row["variant"] == args.variant]
     if not cases:
         parser.error("No cases found for variant")

@@ -1,6 +1,6 @@
 //! Server-side partitioning. A cut between packets is also a cut between
 //! contiguous ranges in the original signed APK, even for O2 streaming packets.
-use super::{read_header, stored, write_header, Info, ARCHIVE_HEADER};
+use super::{read_header, stored, write_header, Headers, ARCHIVE_HEADER};
 use crate::bytes::invalid;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
@@ -54,16 +54,25 @@ pub fn plan_split(source: &mut (impl Read + Seek), parts: usize) -> io::Result<V
             "parts must be positive",
         ));
     }
+    plan(source, Some(parts))
+}
+
+/// Make one standalone part for every physical frame. In O3, this retains
+/// the restart boundaries chosen at pack time, without opening a Zstd frame.
+pub fn plan_split_auto(source: &mut (impl Read + Seek)) -> io::Result<Vec<SplitPart>> {
+    plan(source, None)
+}
+
+fn plan(source: &mut (impl Read + Seek), parts: Option<usize>) -> io::Result<Vec<SplitPart>> {
     let end = source.seek(SeekFrom::End(0))?;
     source.rewind()?;
-    let mut left = read_header(source, usize::MAX)?;
+    let mut headers = Headers::new(read_header(source, usize::MAX)?);
     let mut pos = Boundary {
         source: ARCHIVE_HEADER as u64,
         apk: 0,
     };
     let mut boundaries = vec![pos];
-    while left > 0 {
-        let info = Info::read(source, left)?;
+    while let Some(info) = headers.next(source)? {
         pos.source = pos
             .source
             .checked_add(info.header_len() as u64)
@@ -75,7 +84,6 @@ pub fn plan_split(source: &mut (impl Read + Seek), parts: usize) -> io::Result<V
         source.read_exact(prefix)?;
         info.validate_prefix(prefix)?;
         source.seek(SeekFrom::Start(pos.source))?;
-        left -= info.output;
         pos.apk += info.output as u64;
         boundaries.push(pos);
     }
@@ -83,13 +91,21 @@ pub fn plan_split(source: &mut (impl Read + Seek), parts: usize) -> io::Result<V
         return Err(invalid("unexpected trailing packet data"));
     }
     let frames = boundaries.len() - 1;
+    let parts = parts.unwrap_or(frames);
+    if parts == 0 {
+        return Err(invalid("cannot split an empty archive"));
+    }
     if parts > frames {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("requested {parts} parts, but the APKR contains only {frames} frames"),
         ));
     }
-    let cuts = partition(&boundaries, parts);
+    let cuts = if frames == parts {
+        (0..=frames).collect()
+    } else {
+        partition(&boundaries, parts)
+    };
     Ok(cuts
         .windows(2)
         .map(|pair| {
@@ -109,20 +125,26 @@ pub fn plan_split(source: &mut (impl Read + Seek), parts: usize) -> io::Result<V
 // At a fixed cap, taking the longest possible prefix minimizes the number
 // of parts. Any solution with fewer parts can be subdivided at unused cuts.
 fn partition(b: &[Boundary], parts: usize) -> Vec<usize> {
-    let frames = b.len() - 1;
-    let total = b[frames].source - b[0].source;
+    partition_by(b.len() - 1, parts, |i| b[i].source)
+}
+
+/// Shared by download splitting (compressed bytes) and the O3 packer
+/// (restored APK bytes). Offsets are monotone, indexed from 0 to frames.
+pub(crate) fn partition_by(frames: usize, parts: usize, at: impl Fn(usize) -> u64) -> Vec<usize> {
+    debug_assert!((1..=frames).contains(&parts));
+    let total = at(frames) - at(0);
     let mut lo = total.div_ceil(parts as u64);
-    for w in b.windows(2) {
-        lo = lo.max(w[1].source - w[0].source);
+    for i in 1..=frames {
+        lo = lo.max(at(i) - at(i - 1));
     }
     let mut hi = total;
     while lo < hi {
         let cap = lo + (hi - lo) / 2;
-        let mut start = b[0].source;
+        let mut start = at(0);
         let mut needed = 1;
-        for w in b.windows(2) {
-            if w[1].source - start > cap {
-                start = w[0].source;
+        for i in 1..=frames {
+            if at(i) - start > cap {
+                start = at(i - 1);
                 needed += 1;
                 if needed > parts {
                     break;
@@ -144,14 +166,14 @@ fn partition(b: &[Boundary], parts: usize) -> Vec<usize> {
     for i in (1..parts).rev() {
         let end = cuts[i + 1];
         let mut j = end;
-        while j > i && b[end].source - b[j - 1].source <= lo {
+        while j > i && at(end) - at(j - 1) <= lo {
             j -= 1;
         }
         cuts[i] = j;
     }
     for i in 1..parts {
         let prev = cuts[i - 1];
-        let len = |j: usize| b[j].source - b[prev].source;
+        let len = |j: usize| at(j) - at(prev);
         let target = len(frames).div_ceil((parts + 1 - i) as u64);
         let mut j = cuts[i].max(prev + 1);
         while j < frames - (parts - i)

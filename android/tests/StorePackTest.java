@@ -245,6 +245,7 @@ public final class StorePackTest {
         // Overwrite the tail with O2, then restore the original O1 group.
         // Compare the entire file below to catch writes at truncated offsets.
         replaceTail(codec, target, new File("o2.apkr"), bytes(new File("o2.apk")), buffer);
+        replaceTail(codec, target, new File("o3.apkr"), bytes(new File("o3.apk")), buffer);
         replaceTail(codec, target, new File("stored.apkr"), apk, buffer);
         try (DataInputStream in = new DataInputStream(new FileInputStream(target))) {
             for (int i = 0; i < copies; ++i) {
@@ -342,7 +343,7 @@ public final class StorePackTest {
         StorePack sp = new StorePack();
         expect(NullPointerException.class, () -> sp.restore(null, new ByteArrayOutputStream()));
         expect(NullPointerException.class, () -> sp.restoreFile(null, new File("out")));
-        for (String name : new String[]{"regular", "stored", "o2"}) {
+        for (String name : new String[]{"regular", "stored", "o2", "o2-large", "o3"}) {
             File input = new File(name + ".apkr");
             File target = new File("还原-📦.apk");
             byte[] apk = bytes(new File(name + ".apk"));
@@ -361,8 +362,9 @@ public final class StorePackTest {
             check(single.restoreFile(input, target) == apk.length, "minimum budget file count");
             check(Arrays.equals(bytes(target), apk), "minimum budget file bytes");
             check(target.delete(), "minimum budget target cleanup");
-            stream(single, wire, apk, name.equals("stored"));
-            stream(sp, wire, apk, name.equals("stored"));
+            boolean multi = name.equals("stored") || name.equals("o2-large") || name.equals("o3");
+            stream(single, wire, apk, multi);
+            stream(sp, wire, apk, multi);
             expect(IOException.class, () -> options.build().restoreFile(input, target));
             check(!target.exists(), "limit published a file");
             if (name.equals("stored")) {
@@ -380,8 +382,11 @@ public final class StorePackTest {
         }
         segmentBounds(sp, "regular");
         segmentBounds(sp, "o2");
+        segmentBounds(sp, "o3");
         segments("stored");
         segments("o2");
+        segments("o2-large");
+        segments("o3");
         if (args.length > 0 && args[0].equals("--large")) largeOutput(sp);
         String[] after = new File(".").list();
         Arrays.sort(before);

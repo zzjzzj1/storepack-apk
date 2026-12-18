@@ -51,7 +51,7 @@ fn opt_in_and_opaque_entries() {
 fn le32(data: &mut [u8], at: usize, n: usize) {
     data[at..at + 4].copy_from_slice(&(n as u32).to_le_bytes());
 }
-fn dex(count: usize, tail: usize) -> Vec<u8> {
+pub(super) fn dex(count: usize, tail: usize) -> Vec<u8> {
     // A string-id table and MUTF-8 strings with long shared prefixes.
     let mut d = vec![0; 112 + 4 * count];
     d[..8].copy_from_slice(b"dex\n039\0");
@@ -98,7 +98,7 @@ fn dex(count: usize, tail: usize) -> Vec<u8> {
     d
 }
 
-fn arm64(words: usize) -> Vec<u8> {
+pub(super) fn arm64(words: usize) -> Vec<u8> {
     // ELF64 with a single executable SHT_PROGBITS section. Multiple B/BL
     // instructions share a destination; ADRP is immediately followed by ADD.
     let mut d = vec![0; 192];
@@ -125,7 +125,7 @@ fn arm64(words: usize) -> Vec<u8> {
     d
 }
 
-fn check_all(codec: &Codec, apk: &[u8], wire: &[u8]) {
+pub(super) fn check_all(codec: &Codec, apk: &[u8], wire: &[u8]) {
     assert_eq!(codec.restore(wire, apk.len()).unwrap(), apk);
     super::split::check_individual_frames(codec, apk, wire);
     let mut dst = vec![0; apk.len()];
@@ -279,8 +279,11 @@ fn wire_record(mode: u8, data: &[u8], size: usize, plain: usize, corrections: us
     let mut wire = b"ZZJZZH01".to_vec();
     wire.extend((size as u64).to_le_bytes());
     wire.push(mode);
-    for n in [size, data.len(), frame.len()] {
-        if mode == 71 {
+    for (i, n) in [size, data.len(), frame.len()].into_iter().enumerate() {
+        if mode == 68 && i == 1 {
+            continue;
+        }
+        if matches!(mode, 68 | 71 | 72) {
             wire.extend((n as u64).to_le_bytes());
         } else {
             wire.extend((n as u32).to_le_bytes());
@@ -292,6 +295,177 @@ fn wire_record(mode: u8, data: &[u8], size: usize, plain: usize, corrections: us
     }
     wire.extend(frame);
     wire
+}
+
+fn raw_record(data: &[u8]) -> Vec<u8> {
+    let size = data.len() as u32;
+    let mut record = vec![0];
+    for field in [size, size, 0, 0] {
+        record.extend(field.to_le_bytes());
+    }
+    record.extend(data);
+    record
+}
+
+#[test]
+fn record_queues_preserve_order_across_frame_boundaries_and_segment_offsets() {
+    // Begin the archive with a large-entry frame. Later ones occur while
+    // ordinary frames are in flight. Vary record lengths and wrap the queue.
+    let mut data = Vec::new();
+    let mut wire = b"ZZJZZH01".to_vec();
+    wire.extend(0u64.to_le_bytes());
+    for (i, mode) in [71, 71, 0, 0, 0, 71, 68, 71, 0].into_iter().enumerate() {
+        let start = data.len();
+        let mut payload = Vec::new();
+        if mode == 71 {
+            for k in 0..19 {
+                let n = if k % 4 == 1 { 145_901 } else { 3 + k };
+                let bytes = vec![(i * 19 + k) as u8; n];
+                data.extend_from_slice(&bytes);
+                payload.extend(raw_record(&bytes));
+            }
+        } else {
+            payload.resize(i * 4000, i as u8);
+            data.extend_from_slice(&payload);
+        }
+        let frame = wire_record(mode, &payload, data.len() - start, 0, 0);
+        wire.extend_from_slice(&frame[16..]);
+    }
+    wire[8..16].copy_from_slice(&(data.len() as u64).to_le_bytes());
+    for codec in [
+        Codec::new(1).unwrap(),
+        Codec::with_stream_budget(2, MIN_BUFFER_BUDGET).unwrap(),
+        Codec::new(4).unwrap(),
+    ] {
+        let mut out = Vec::new();
+        codec
+            .restore_stream(&wire[..], &mut out, data.len())
+            .unwrap();
+        assert_eq!(out, data);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileExt;
+            let mut src = tempfile::tempfile().unwrap();
+            src.write_all(&wire).unwrap();
+            for file in [false, true] {
+                let dst = tempfile::tempfile().unwrap();
+                dst.write_all_at(b"start", 0).unwrap();
+                dst.write_all_at(b"end", 5 + data.len() as u64).unwrap();
+                let n = if file {
+                    codec.restore_file_segment(&src, &dst, 5, data.len())
+                } else {
+                    codec.restore_stream_segment(&wire[..], &dst, 5, data.len())
+                }
+                .unwrap();
+                assert_eq!(n, data.len());
+                out.clear();
+                (&dst).read_to_end(&mut out).unwrap();
+                assert_eq!(&out[..5], b"start");
+                assert_eq!(&out[5..5 + n], data);
+                assert_eq!(&out[5 + n..], b"end");
+            }
+        }
+    }
+}
+
+#[test]
+fn late_record_errors_preserve_output_prefix_and_allow_retry() {
+    let codec = Codec::new(4).unwrap();
+    let mut body = raw_record(b"first");
+    body.extend(raw_record(b"second"));
+    // A malformed structural span in the third job, followed by a valid job.
+    body.push(69);
+    for n in [1u32, 2, 0, 0] {
+        body.extend(n.to_le_bytes());
+    }
+    body.extend([0, 0]);
+    body.extend(raw_record(b"last"));
+    let wire = wire_record(71, &body, 16, 0, 0);
+    let mut out = Vec::new();
+    assert!(codec.restore_stream(&wire[..], &mut out, 16).is_err());
+    assert_eq!(out, b"firstsecond");
+    #[cfg(unix)]
+    {
+        let mut src = tempfile::tempfile().unwrap();
+        src.write_all(&wire).unwrap();
+        assert!(codec
+            .restore_file(&src, &tempfile::tempfile().unwrap(), 16)
+            .is_err());
+    }
+    let wire = wire_record(71, &raw_record(b"ok").repeat(24), 48, 0, 0);
+    let mut short = [0u8; 7];
+    let err = codec
+        .restore_stream(&wire[..], &mut short[..], 48)
+        .unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::WriteZero);
+    assert_eq!(&short, b"okokoko");
+    check_all(&codec, &b"ok".repeat(24), &wire);
+}
+
+#[test]
+#[cfg(unix)]
+fn concurrent_disjoint_segments_share_a_codec_and_survive_retry() {
+    use std::{sync::Barrier, thread};
+    // Mix independent download parts on one pool. Give every part different
+    // bytes so a late write to the wrong range cannot accidentally pass.
+    let codec = Codec::with_stream_budget(4, MIN_BUFFER_BUDGET).unwrap();
+    let mut apk = Vec::new();
+    let mut parts = Vec::new();
+    for (i, mode) in [0, 71, 72, 0, 71, 72].into_iter().enumerate() {
+        let start = apk.len();
+        let mut body = Vec::new();
+        for j in 0..17 {
+            let data = vec![(17 * i + j) as u8; if j % 4 == 1 { 140_000 } else { j + 3 }];
+            apk.extend_from_slice(&data);
+            let mut record = raw_record(&data);
+            match mode {
+                71 => body.append(&mut record),
+                72 => {
+                    body.extend_from_slice(&record[..9]);
+                    body.extend_from_slice(&record[17..]);
+                }
+                _ => body.extend_from_slice(&wire_record(0, &data, data.len(), 0, 0)[16..]),
+            }
+        }
+        let n = apk.len() - start;
+        let wire = if mode == 0 {
+            let mut header = b"ZZJZZH01".to_vec();
+            header.extend((n as u64).to_le_bytes());
+            header.extend(body);
+            header
+        } else {
+            wire_record(mode, &body, n, 0, 0)
+        };
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(&wire).unwrap();
+        parts.push((start as u64, n, wire, file));
+    }
+    let target = tempfile::tempfile().unwrap();
+    target.set_len(apk.len() as u64).unwrap();
+    let start = Barrier::new(parts.len());
+    thread::scope(|scope| {
+        for (i, (offset, n, wire, file)) in parts.iter().enumerate() {
+            let (codec, target, start) = (&codec, &target, &start);
+            scope.spawn(move || {
+                start.wait();
+                if i == 1 {
+                    let truncated = &wire[..wire.len() - 1];
+                    assert!(codec
+                        .restore_stream_segment(truncated, target, *offset, *n)
+                        .is_err());
+                }
+                let result = if i % 2 == 0 {
+                    codec.restore_file_segment(file, target, *offset, *n)
+                } else {
+                    codec.restore_stream_segment(&wire[..], target, *offset, *n)
+                };
+                assert_eq!(result.unwrap(), *n);
+            });
+        }
+    });
+    let mut restored = Vec::new();
+    (&target).read_to_end(&mut restored).unwrap();
+    assert_eq!(restored, apk);
 }
 
 #[test]

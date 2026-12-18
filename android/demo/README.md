@@ -6,11 +6,11 @@
 
 用 Android Studio 打开 `android/demo` 目录，Gradle JDK 选择 **JDK 17**。项目通过 [build.gradle](build.gradle) 直接引入 [libs/](libs/) 中的 AAR，整个 Demo 目录可以单独使用。构建环境为 Gradle 8.14.3、AGP 8.12.3、Android SDK Platform 36 和 Build Tools 37.0.0。
 
-在 macOS 或 Linux 上设置 `ANDROID_HOME`，从仓库根目录构建并安装开启 R8 优化的 Release 包。Demo 直接使用目录内的 [0.8.0 AAR](libs/storepack-android-0.8.0.aar)，可同时还原 O1 和 O2。
+在 macOS 或 Linux 上设置 `ANDROID_HOME`，从仓库根目录构建并安装开启 R8 优化的 Release 包。Demo 随附的 [0.9.0 AAR](libs/storepack-android-0.9.0.aar) 支持 O1、[O2](../../docs/o2.md) 和 [O3](../../docs/o3.md)。
 
 ```sh
 python3 android/demo/release.py
-adb install -r dist/android/storepack-demo-0.8.0-release.apk
+adb install -r dist/android/storepack-demo-0.9.0-release.apk
 ```
 
 单独复制 Demo 后，在 Demo 目录执行 `python3 release.py`，安装包输出到 `build/dist/`。脚本使用 `~/.android/storepack-demo/` 中的本机测试签名。覆盖安装时需要使用相同的签名，请勿分发私钥。
@@ -20,7 +20,7 @@ adb install -r dist/android/storepack-demo-0.8.0-release.apk
 支持 Android 7.0 及以上的 `armeabi-v7a` 和 `arm64-v8a`。请使用 Release 包测量耗时。
 
 1. 点「选择测试文件」。选择 `.apkr` 测试 StorePack，选择 `.zst` 测试 Zstd JNI。对比同一 APK 的两种压缩包时，长按第一个文件再点选另一个文件即可同时导入，也可以分两次选择。
-2. 选择 StorePack 的「文件」或「流式」还原。默认 4 个工作线程、自动分包预算和 4 GiB 输出上限。O1 默认 40 MiB，检测到 O2 结构化分包后自动使用 100 MiB。点预算可输入固定值（最低 25 MiB）或恢复「自动」。输出上限对两个解码器都生效。32 位进程中 StorePack 最多输出 4 GiB 减 1 字节。
+2. 选择 StorePack 的「文件」或「流式」还原。默认 4 个工作线程、自动分包预算和 4 GiB 输出上限。自动预算为 O1 40 MiB、O2 结构化分包 100 MiB、O3 分组帧 133 MiB。O3 建议保留自动预算，固定预算过低会导致还原失败。点预算可输入固定值（最低 25 MiB）或恢复「自动」。输出上限对两个解码器都生效。32 位进程中 StorePack 最多输出 4 GiB 减 1 字节。
 3. 点「开始还原」或「开始对比」。测试过程中可请求停止，已进入的阻塞式还原会先完成。
 4. 点结果卡片查看实际执行顺序、每一轮耗时和 APK 大小。「导出 APK」可以将结果另存到自选位置。双包模式只在两个输出逐字节相同后提供结果。
 

@@ -1,18 +1,18 @@
 # Android SDK 真机基准
 
-[汇总](../../README.md#真机基准) · [下载大小](sizes.md) · [O1 计时](o1/results.csv) · [O2 计时](results.csv)
+[汇总](../../README.md#真机基准) · [下载大小](sizes.md) · [O3 包体](o3/sizes.csv) · [O1 计时](o1/results.csv) · [O2 计时](results.csv)
 
 在 REDMI K80 Ultra、vivo S15 Pro 和一加 6T 上测试同一批 **100 款主流应用**。O1、O2 各自与直接 Zstd 19 交错测试。本文的时间差均使用同一台设备、同一输入、同一缓存状态和同一计时组的 Zstd JNI 作为基准。
 
-下表按本次实测的还原性能分为高、中、低三档。每个单元格链接到相应机型的 100 款逐应用结果，包括冷读和热读。
+下表按实测还原性能分为高、中、低三档。链接指向每台设备的 100 款逐应用结果，包括冷读和热读。
 
-| 性能档 | 设备 | O1 原签名包 | O2 原签名包 | O2 免压缩模拟包 |
-| --- | --- | --- | --- | --- |
-| 高 | REDMI K80 Ultra | [SDK 0.7.1](o1/redmi.md) | [SDK 0.8.0](redmi.md#original-cold) | [SDK 0.8.0](redmi.md#stored-cold) |
-| 中 | vivo S15 Pro | [SDK 0.8.0](o1/vivo.md) | [SDK 0.8.0](vivo.md#original-cold) | [SDK 0.8.0](vivo.md#stored-cold) |
-| 低 | 一加 6T | [SDK 0.7.1](o1/oneplus.md) | [SDK 0.8.0](oneplus.md#original-cold) | [SDK 0.8.0](oneplus.md#stored-cold) |
+| 性能档 | 设备 | O1 原签名包 | O2 原签名包 | O2 免压缩模拟包 | O3 两组还原耗时 |
+| --- | --- | --- | --- | --- | --- |
+| 高 | REDMI K80 Ultra | [SDK 0.7.1](o1/redmi.md) | [SDK 0.8.0](redmi.md#original-cold) | [SDK 0.8.0](redmi.md#stored-cold) | 待补充 |
+| 中 | vivo S15 Pro | [SDK 0.8.0](o1/vivo.md) | [SDK 0.8.0](vivo.md#original-cold) | [SDK 0.8.0](vivo.md#stored-cold) | 待补充 |
+| 低 | 一加 6T | [SDK 0.7.1](o1/oneplus.md) | [SDK 0.8.0](oneplus.md#original-cold) | [SDK 0.8.0](oneplus.md#stored-cold) | 待补充 |
 
-每组在三台手机上各有 3,600 次计时，三组合计 **32,400 次**。O1 在 REDMI K80 Ultra 和一加 6T 上沿用 [SDK 0.7.1 的原始计时](https://github.com/zzjzzj1/storepack-apk/tree/48ca646e49557e567c39f21fe70ad8f90bcb4d46/benchmarks/android)，vivo S15 Pro 使用 SDK 0.8.0。O2 三台设备均使用 SDK 0.8.0。详见 [O1 配置](o1/run.json)和 [O2 配置](run.json)。
+每组在三台手机上各有 3,600 次计时，三组合计 **32,400 次**。[O1 测试配置](o1/run.json)与 [O2 测试配置](run.json)记录各设备使用的 SDK 版本、输入和测量参数。
 
 O1 的[输入清单](o1/cases.csv)与[两组输入清单](cases.csv)中原签名 APK、Zstd 和 O1 产物的大小及 SHA-256 逐一相符。O1 免压缩模拟包只展示下载量。
 
@@ -26,13 +26,25 @@ O1 的[输入清单](o1/cases.csv)与[两组输入清单](cases.csv)中原签名
 
 - **原签名包**（`original`）使用开发者提供的 base APK。原本采用 DEFLATE 的代码条目和已经采用 STORED 的代码条目均保持原状。
 - **免压缩模拟包**（`stored`）将所有后缀为 `.dex` 或 `.so` 的 DEFLATE 条目展开，改用 ZIP STORED。保留条目顺序、其他条目的原始负载和间隙，更新必要的 ZIP 头、数据描述符和目录偏移。模拟包没有重新签名或对齐，不能作为可安装样本。生成逻辑见 [store_code.py](store_code.py)。
-- 对两种输入分别制作 O1、O2 和直接 Zstd 19 压缩包。每次还原都与**产生该压缩包的输入文件**逐字节比较。两种输入的输出大小不同，因此只在组内计算下载降幅和相对耗时。
+- 对两种输入分别制作 O1、O2、O3 和直接 Zstd 19 压缩包。每次还原都与**产生该压缩包的输入文件**逐字节比较。两种输入的输出大小不同，因此只在组内计算下载降幅和相对耗时。
 
 下载量按每个 base APK 分发一次统计，不包含额外的 split APK、网络协议开销、下载分片清单和应用内资源。
 
-## 测量方法
+## 包体大小
 
-服务端使用 Zstd 1.5.7，级别为 19。直接 Zstd 采用带内容校验的单帧，窗口上限 8 MiB。StorePack 使用 `--level 19 --chunk-stored true`。Android 侧各自对照 [zstd-jni](https://github.com/luben/zstd-jni) 1.5.7-12。
+[逐应用下载量](sizes.md)按完整文件的实际字节数统计。直接 Zstd 和各打包模式使用同一份输入，按默认配置比较。
+
+| 方式 | Zstd 级别 | 窗口上限 | 组织方式 |
+| --- | ---: | ---: | --- |
+| 直接 Zstd | 19 | 8 MiB | 包含内容校验的单帧 |
+| O1、O2 | 19 | 8 MiB | 独立压缩各帧，`--chunk-stored true` |
+| [O3](../../docs/o3.md) | 22 | 32 MiB | 以 128 MiB 的 APK 输出量为目标分组，每组独立压缩 |
+
+服务端均使用 Zstd 1.5.7。O3 的包体差异同时受压缩级别、分组和预测器选择影响。O3 使用 Mac 上的 Release CLI 制作两组共 200 份 APKR。打包时先通过流式路径逐字节校验，随后用文件接口还原，以 `cmp` 对照对应输入。O3 的校验单独统计，未计入下方 Android 真机次数。[本地验证工具](verify_apps.py)支持 `--mode o3`，原签名包与免压缩模拟包分别使用 `--variant original` 和 `--variant stored`。
+
+## O1、O2 真机测量方法
+
+O1 和 O2 使用上表中的默认参数。Android 侧各自对照 [zstd-jni](https://github.com/luben/zstd-jni) 1.5.7-12。
 
 | 对照项 | 客户端调用 | 输出 |
 | --- | --- | --- |
@@ -50,7 +62,7 @@ StorePack 两个接口均使用 4 个工作线程。SDK 0.7.1 使用 40 MiB 分�
 
 **设备状态**在每组三次计时的首尾检查。保留热状态为 0、电池温度低于 42 °C、八核在线且计时进程可用核心包含大核的结果。检查点不能排除测量期间所有瞬时调频或后台负载。
 
-**增量内存测试中。** 将以同一进程每次还原前的内存读数为基线。两组计时记录均不含这一基线，因此不从计时数据推算内存增量。
+计时记录中没有每次还原前的进程内存基线，因此不列出峰值内存增量。
 
 ## 逐字节验证
 
@@ -91,7 +103,8 @@ StorePack 两个接口均使用 4 个工作线程。SDK 0.7.1 使用 40 MiB 分�
 
 | 文件 | 内容 |
 | --- | --- |
-| [cases.csv](cases.csv) | 200 份输入的名称、版本、代码条目统计、各文件字节数和 SHA-256 |
+| [cases.csv](cases.csv) | 200 份输入的名称、版本、代码条目统计，以及 APK、Zstd、O1 和 O2 的字节数与 SHA-256 |
+| [O3 配置](o3/run.json) · [O3 包体](o3/sizes.csv) | 两组输入的各模式字节数、采用 DEFLATE 的 DEX 和 SO 数量、O3 外层帧数、输入与产物摘要、逐字节比对结果 |
 | [O1 测试配置](o1/run.json) · [O2 测试配置](run.json) | 设备、SDK、测试程序和数据文件的摘要 |
 | [O1 逐应用结果](o1/results.csv) · [O2 逐应用结果](results.csv) | 分别为 600、1,200 行，含下载量、耗时中位数和相对同组 Zstd 的差值 |
 | [O1 逐轮计时](o1/trials.csv) · [O2 逐轮计时](trials.csv) | 分别记录 10,800、21,600 次计时的执行顺序、缓存驻留页、还原耗时和 CPU 总时间 |

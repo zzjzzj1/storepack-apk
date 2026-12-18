@@ -139,3 +139,87 @@ fn prediction_table_allocation_is_fallible() {
     codec.restore_stream(&wire[..], &mut out, 2).unwrap();
     assert_eq!(out, [3, 0]);
 }
+
+#[test]
+fn grouped_decoder_and_record_allocation_failures_allow_retry() {
+    let n = 111 << 10;
+    let mut body = vec![0u8];
+    body.extend((n as u32).to_le_bytes());
+    body.extend((n as u32).to_le_bytes());
+    body.resize(n + 9, 77);
+    let mut compressor = zstd::bulk::Compressor::new(1).unwrap();
+    compressor.include_checksum(true).unwrap();
+    let frame = compressor.compress(&body).unwrap();
+    let mut wire = b"ZZJZZH01".to_vec();
+    wire.extend((n as u64).to_le_bytes());
+    wire.push(72);
+    for value in [n, body.len(), frame.len()] {
+        wire.extend((value as u64).to_le_bytes());
+    }
+    wire.extend(frame);
+    let codec = Codec::new(4).unwrap();
+    for size in [128 << 10, n] {
+        expect_oom(size, 1, || codec.restore_stream(&wire[..], io::sink(), n));
+        let mut data = Vec::new();
+        codec.restore_stream(&wire[..], &mut data, n).unwrap();
+        assert_eq!(data, &body[9..]);
+    }
+}
+
+#[test]
+fn large_o2_frame_loads_on_caller_and_replays_on_worker() {
+    // The test allocator rejects only allocations on the submitting thread.
+    // Pick a distinct length below the threshold for anonymous mappings.
+    const N: usize = 111 << 10;
+    let mut records = Vec::new();
+    for n in [1u32, N as u32] {
+        records.push(69);
+        let mut body = vec![0]; // Raw span in a structured layout.
+        let mut size = n;
+        while size >= 128 {
+            body.push(size as u8 | 128);
+            size >>= 7;
+        }
+        body.push(size as u8);
+        body.resize(body.len() + n as usize, 42);
+        for len in [n, body.len() as u32, 0, 0] {
+            records.extend(len.to_le_bytes());
+        }
+        records.extend(body);
+    }
+    let mut z = zstd::bulk::Compressor::new(1).unwrap();
+    z.include_checksum(true).unwrap();
+    let payload = z.compress(&records).unwrap();
+    let mut wire = b"ZZJZZH01".to_vec();
+    wire.extend((N as u64 + 1).to_le_bytes());
+    wire.push(71);
+    for len in [N + 1, records.len(), payload.len()] {
+        wire.extend((len as u64).to_le_bytes());
+    }
+    wire.extend(payload);
+    let serial = Codec::new(1).unwrap();
+    let parallel = Codec::new(4).unwrap();
+    expect_oom(N, 1, || serial.restore_stream(&wire[..], io::sink(), N + 1));
+    expect_oom(N + 4, 1, || {
+        parallel.restore_stream(&wire[..], io::sink(), N + 1)
+    });
+    REFUSE.with(|slot| slot.set((N, 1)));
+    let result = parallel.restore_stream(&wire[..], io::sink(), N + 1);
+    let remaining = REFUSE.with(|slot| slot.replace((0, 0)));
+    assert_eq!(result.unwrap(), N + 1);
+    assert_eq!(remaining, (N, 1), "second record ran on the caller");
+
+    #[cfg(unix)]
+    {
+        let mut src = tempfile::tempfile().unwrap();
+        src.write_all(&wire).unwrap();
+        let dst = tempfile::tempfile().unwrap();
+        expect_oom(N + 4, 1, || parallel.restore_file(&src, &dst, N + 1));
+        dst.set_len(0).unwrap();
+        let n = parallel.restore_file(&src, &dst, N + 1).unwrap();
+        assert_eq!(n, N + 1);
+        let mut restored = Vec::new();
+        io::copy(&mut &dst, &mut restored).unwrap();
+        assert_eq!(restored, vec![42; N + 1]);
+    }
+}

@@ -1,0 +1,13 @@
+{
+  "platform": "macos-arm64",
+  "zstd": "1.5.7",
+  "pack": {
+    "mode": "O3",
+    "level": 22,
+    "frame_mib": 128,
+    "threads": 3
+  },
+  "cli_sha256": "338554558099f4e621b8fb92e85e4908c3b538cbde44a489b60b1061dbb028d4",
+  "cases_sha256": "732a152797c9cf2e19c1db4209c18de51388413c39ee61114298012bdaa0c11e",
+  "sizes_sha256": "98f56a1fed27938f7188df580e9804f48bec5348c68364aec8e1af3f01385be9"
+}

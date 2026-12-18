@@ -65,34 +65,46 @@ pub(crate) fn decode(
     output: usize,
     compressed: usize,
 ) -> Result<()> {
-    with_decoder(source, output, compressed, MAX_WINDOW_LOG, |decoder| {
-        let mut block = decode::buffer(BLOCK)?;
-        let mut left = output;
-        while left != 0 {
-            let n = left.min(block.len());
-            decoder.read_exact(&mut block[..n])?;
-            destination.write_all(&block[..n])?;
-            left -= n;
-        }
-        Ok(())
-    })
+    with_decoder(
+        source,
+        output,
+        compressed,
+        MAX_WINDOW_LOG,
+        |_| Ok(()),
+        |decoder, _| {
+            let mut block = decode::buffer(BLOCK)?;
+            let mut left = output;
+            while left != 0 {
+                let n = left.min(block.len());
+                decoder.read_exact(&mut block[..n])?;
+                destination.write_all(&block[..n])?;
+                left -= n;
+            }
+            Ok(())
+        },
+    )
 }
 
 /// Read exactly one checksummed frame. The consumer must exhaust its decoded
 /// payload, including any inner record headers, before this call succeeds.
-pub(crate) fn with_decoder(
+/// Acquire any shared budget after the fixed-size prefix, before allocating
+/// decoder buffers. Keep the reservation through the final checksum read.
+pub(crate) fn with_decoder<R>(
     source: &mut impl Read,
     output: usize,
     compressed: usize,
     max_window_log: u32,
-    consume: impl FnOnce(&mut dyn Read) -> Result<()>,
+    prepare: impl FnOnce(usize) -> Result<R>,
+    consume: impl FnOnce(&mut dyn Read, &R) -> Result<()>,
 ) -> Result<()> {
     let mut prefix = [0; PREFIX];
     let prefix = &mut prefix[..compressed.min(PREFIX)];
     source.read_exact(prefix)?;
-    if window_size(prefix, output)? > 1 << max_window_log {
+    let window = window_size(prefix, output)?;
+    if window > 1 << max_window_log {
         return Err(invalid("streaming window exceeds packet limit"));
     }
+    let reservation = prepare(window)?;
     let tail = source.take((compressed - prefix.len()) as u64);
     let input = decode::Buffered::new((&*prefix).chain(tail), BLOCK)?;
     let mut ctx = decode::context()?;
@@ -101,7 +113,7 @@ pub(crate) fn with_decoder(
         .map_err(decode::zstd_error)?;
     let mut decoder = zio::Reader::new(input, SingleFrame(ctx));
     decoder.set_single_frame();
-    consume(&mut decoder)?;
+    consume(&mut decoder, &reservation)?;
     crate::require_eof(&mut decoder)?;
     let input = decoder.into_inner();
     let (prefix, tail) = input.get_ref().get_ref();

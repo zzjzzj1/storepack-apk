@@ -69,9 +69,21 @@ def pack_structured(binary, apk, wire):
         raise RuntimeError('expected four structured entries, two STORED: ' + packed)
 
 
-def check_split(binary, apk, wire, directory):
-    parts = directory / 'parts'
-    subprocess.run([binary, 'split', wire, parts, '--parts', '3'], check=True)
+def pack_grouped(binary, apk, wire):
+    make_structured_fixture(apk)
+    with zipfile.ZipFile(apk, 'a') as z:
+        z.writestr('assets/extra', bytes(range(256)) * 8192)
+    subprocess.run([binary, 'pack', apk, wire, '-O3', '--frame-mib', '1',
+                    '--level', '3', '--threads', '2'], check=True)
+    with wire.open('rb') as stream:
+        stream.seek(16)
+        if stream.read(1) != bytes([72]):
+            raise RuntimeError('missing grouped frame')
+
+
+def check_split(binary, apk, wire, directory, count='3'):
+    parts = directory / (wire.stem + '-parts')
+    subprocess.run([binary, 'split', wire, parts, '--parts', count], check=True)
     meta = json.loads((parts / 'manifest.json').read_text())
     if (meta['version'], meta['partCount'], len(meta['parts']), meta['apkLength'],
             meta['apkrLength']) != (1, 3, 3, apk.stat().st_size, wire.stat().st_size):
@@ -87,7 +99,7 @@ def check_split(binary, apk, wire, directory):
             if (part['frameCount'] <= 0 or part['apkrLength'] != n + 16
                     or segment.stat().st_size != n + 16 or segment.read_bytes()[16:] != packed.read(n)):
                 raise RuntimeError('part does not contain the original frames')
-            out = directory / f'part-{i}.out'
+            out = parts / f'part-{i}.out'
             subprocess.run([binary, 'restore', segment, out, '--buffer-mib', '25'], check=True)
             if out.stat().st_size != part['apkLength'] or out.read_bytes() != expected.read(part['apkLength']):
                 raise RuntimeError('restored part differs from APK range')
@@ -152,7 +164,13 @@ def run(binary):
         if not filecmp.cmp(apk, out, shallow=False):
             raise RuntimeError('structured round trip failed')
         check_split(binary, apk, wire, Path(temp))
-        print('O1, O2 and split byte-for-byte round trips passed.')
+        apk, wire, out = [Path(temp) / name for name in ('o3.apk', 'o3.apkr', 'o3.out')]
+        pack_grouped(binary, apk, wire)
+        subprocess.run([binary, 'restore', wire, out], check=True)
+        if not filecmp.cmp(apk, out, shallow=False):
+            raise RuntimeError('grouped round trip failed')
+        check_split(binary, apk, wire, Path(temp), 'auto')
+        print('O1, O2, O3 and split byte-for-byte round trips passed.')
 
 
 if __name__ == '__main__':

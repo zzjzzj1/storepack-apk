@@ -19,7 +19,7 @@ mod zip;
 use bytes::{invalid, Result};
 use std::{io, time::Duration};
 
-pub use packet::split::{plan_split, SplitPart};
+pub use packet::split::{plan_split, plan_split_auto, SplitPart};
 
 /// Smallest supported in-flight packet budget, in bytes. This covers a 16 MiB
 /// plan plus the Zstd compression bound of an 8 MiB APK output packet.
@@ -38,6 +38,27 @@ pub enum Optimization {
     O1,
     /// Also transform DEX and AArch64 ELF contents, with exact DEFLATE replay.
     O2,
+    /// Compare two predictors and share a Zstd history across adjacent plans.
+    O3,
+}
+
+/// Server-side settings for grouped frames. Each frame is independently
+/// downloadable and starts with an empty history. The restored byte target
+/// is approximate because a replay record cannot be split.
+#[derive(Debug, Clone, Copy)]
+pub struct O3Options {
+    pub level: i32,
+    /// None requests one Zstd frame for the entire APK.
+    pub frame_bytes: Option<usize>,
+}
+
+impl Default for O3Options {
+    fn default() -> Self {
+        Self {
+            level: 22,
+            frame_bytes: Some(128 << 20),
+        }
+    }
 }
 
 /// Server-side choices. The number of decoding workers is chosen by the client.
@@ -80,7 +101,7 @@ pub struct RestoreProfile {
 
 impl Codec {
     /// Zero selects four workers. The budget starts at 40 MiB per restore and
-    /// grows to 100 MiB on the first structured O2 frame.
+    /// grows to 100 MiB on the first structured O2 frame or 133 MiB for O3.
     pub fn new(threads: usize) -> io::Result<Self> {
         Self::build(if threads == 0 { 4 } else { threads }, packet::Budget::Auto)
     }
@@ -88,10 +109,12 @@ impl Codec {
     pub fn for_packing(threads: usize) -> io::Result<Self> {
         Self::build(threads, packet::Budget::Auto)
     }
-    /// Fix the shared in-flight packet budget for both O1 and O2 (minimum 25 MiB).
+    /// Fix the shared in-flight packet budget (minimum 25 MiB).
     /// Smaller budgets return `InvalidInput` before any workers start. A STORED frame uses
     /// 256 KiB of I/O buffers plus its Zstd window (at most 128 MiB).
     /// File restore also accounts for windows when scheduling concurrent jobs.
+    /// O3 charges its window, 1 MiB of decoder overhead and live records to
+    /// this budget. A budget too small for even one O3 record fails on read.
     pub fn with_stream_budget(threads: usize, stream_budget: usize) -> io::Result<Self> {
         if stream_budget < MIN_BUFFER_BUDGET {
             return Err(io::Error::new(
@@ -140,19 +163,30 @@ impl Codec {
         self.pack_with_optimization(apk, options, Optimization::O1)
     }
 
-    /// Select a compression policy without changing the default packet format.
+    /// Select a compression policy. O3 uses the supplied level and default
+    /// grouping. Use `pack_o3` for level 22 defaults or custom boundaries.
     pub fn pack_with_optimization(
         &self,
         apk: &[u8],
         options: PackOptions,
         optimization: Optimization,
     ) -> Result<(Vec<u8>, PackStats)> {
-        if !zstd::compression_level_range().contains(&options.level) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "unsupported Zstd level",
-            ));
+        if optimization == Optimization::O3 {
+            if !options.chunk_stored {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "O3 uses frame_bytes instead of disabling STORED chunking",
+                ));
+            }
+            return self.pack_o3(
+                apk,
+                O3Options {
+                    level: options.level,
+                    ..O3Options::default()
+                },
+            );
         }
+        check_level(options.level)?;
         packet_encode::pack(
             apk,
             options.level,
@@ -162,18 +196,35 @@ impl Codec {
         )
     }
 
+    /// Pack into independent O3 frames. Each frame contains a single Zstd
+    /// stream of bounded records. Restore with the usual client methods.
+    pub fn pack_o3(&self, apk: &[u8], options: O3Options) -> Result<(Vec<u8>, PackStats)> {
+        check_level(options.level)?;
+        if options.frame_bytes == Some(0) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "O3 frame target must be positive",
+            ));
+        }
+        packet_encode::o3::pack(apk, options, &self.pool)
+    }
+
     /// Inflate the columns and replay groups into disjoint APK slices.
     pub fn restore(&self, wire: &[u8], max_apk_bytes: usize) -> Result<Vec<u8>> {
         let archive = packet::Archive::parse(wire, max_apk_bytes)?;
         let mut out = decode::buffer(archive.size)?;
-        archive.restore_into(&self.pool, &mut out)?;
+        archive.restore_into(&self.pool, self.stream_budget, &mut out)?;
         Ok(out)
     }
 
     /// Use an existing output allocation or a writable memory map. On error the
     /// buffer may be partially written and must not be published.
     pub fn restore_into(&self, wire: &[u8], destination: &mut [u8]) -> Result<()> {
-        packet::Archive::parse(wire, destination.len())?.restore_into(&self.pool, destination)
+        packet::Archive::parse(wire, destination.len())?.restore_into(
+            &self.pool,
+            self.stream_budget,
+            destination,
+        )
     }
 
     /// Restore in order from any reader to any writer with bounded I/O buffers
@@ -200,9 +251,20 @@ impl Codec {
         wire: &[u8],
         max_apk_bytes: usize,
     ) -> Result<(Vec<u8>, RestoreProfile)> {
-        packet::Archive::parse(wire, max_apk_bytes)?.profiled(&self.pool)
+        packet::Archive::parse(wire, max_apk_bytes)?.profiled(&self.pool, self.stream_budget)
     }
 }
+fn check_level(level: i32) -> Result<()> {
+    if zstd::compression_level_range().contains(&level) {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "unsupported Zstd level",
+        ))
+    }
+}
+
 fn require_eof(source: &mut impl io::Read) -> Result<()> {
     loop {
         match source.read(&mut [0; 1]) {

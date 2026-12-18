@@ -5,31 +5,101 @@ import struct
 import tempfile
 import unittest
 
-from apkr_budget import (Frame, MIB, analyze, budget_mib, file_bounds, read_archive,
+from apkr_budget import (Frame, MIB, analyze, budget_mib, file_bounds, grouped_bounds, read_archive,
                          stream_bounds, zstd_window)
 
 
 class BudgetTests(unittest.TestCase):
+    def compressor(self):
+        try:
+            from compression import zstd
+            return lambda data: zstd.compress(data, options={zstd.CompressionParameter.checksum_flag: 1})
+        except ImportError:
+            try:
+                from zstandard import ZstdCompressor
+            except ImportError:
+                self.skipTest("record parsing needs Python 3.14 or zstandard")
+            return ZstdCompressor(write_checksum=True).compress
+
+    def test_grouped_decoder_and_record_reservations(self):
+        records = tuple(Frame(2, n) for n in (7, 9, 12, 3))
+        group = Frame(8, 33, records=records)
+        # Stream waits at frame boundaries, file writes can overlap.
+        stream, file = grouped_bounds([group, group], 2, 4)
+        self.assertEqual(file, (33 + 12 + 12, 33 + 12 + 12 + 9, 2))
+        self.assertEqual(stream, (33 + 9 + 12, 33 + 9 + 12 + 3, 2))
+        self.assertEqual(grouped_bounds([group], 1, 2), ((45, 45, 1), (45, 45, 1)))
+
+    def test_grouped_archive_uses_inner_headers_and_rejects_nesting(self):
+        compress = self.compressor()
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "grouped.apkr"
+            for mode in (0, 68, 71, 72):
+                body = struct.pack('<BII', mode, 3, 3) + b'abc'
+                payload = compress(body)
+                path.write_bytes(struct.pack('<8sQBQQQ', b'ZZJZZH01', 3, 72, 3, len(body),
+                                             len(payload)) + payload)
+                if mode:
+                    with self.assertRaises(ValueError):
+                        read_archive(path)
+                else:
+                    file, stream = analyze(path, 4)
+                    self.assertEqual(file['grouped_records'], 1)
+                    self.assertEqual(stream['minimum_budget_mib'], 25)
+
     def test_structured_phases_and_streamed_barrier(self):
+        compress = self.compressor()
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "mixed.apkr"
             predicted = struct.pack('<BIIIII', 70, 4*MIB, 9*MIB, 1, 11*MIB, MIB) + b'x'
             stored = struct.pack('<BIII', 69, 10*MIB, 7*MIB, 1) + b'x'
-            frame = b'\x28\xb5\x2f\xfd\x84\x68' + struct.pack('<I', 60*MIB)
-            stream = struct.pack('<BQQQ', 71, 50*MIB, 60*MIB, len(frame)) + frame
-            header = b'ZZJZZH01' + struct.pack('<Q', 64*MIB)
+            body = (struct.pack('<BIIII', 0, 3, 3, 0, 0) + b'abc') * 6
+            frame = compress(body)
+            stream = struct.pack('<BQQQ', 71, 18, len(body), len(frame)) + frame
+            header = b'ZZJZZH01' + struct.pack('<Q', 14*MIB + 18)
             path.write_bytes(header + predicted + stream + stored)
             a, b, c = read_archive(path)
             self.assertEqual(a.peak, 21*MIB)
-            self.assertEqual(b.peak, 24*MIB + 256*1024)
+            self.assertEqual(b.peak, MIB + len(body))
             self.assertTrue(b.streamed)
+            self.assertEqual(b.records, (Frame(3, 3),) * 6)
             self.assertEqual(c.peak, 17*MIB + 512*1024)
             self.assertEqual(stream_bounds([a, b, c], 4, 8)[2], 1)
-            for invalid in (stream.replace(b'\x84\x68', b'\x84\x70'),
+            file, stream_row = analyze(path, 4)
+            self.assertEqual(file['streamed_records'], 6)
+            self.assertEqual(file['grouped_records'], 0)
+            self.assertEqual(stream_row['max_parallel_frames'], 4)
+            self.assertEqual(file['worker_budget_mib'], 40)
+            too_wide = b'\x28\xb5\x2f\xfd\x84\x70' + struct.pack('<I', 60*MIB)
+            for invalid in (struct.pack('<BQQQ', 71, 18, 60*MIB, len(too_wide)) + too_wide,
                             predicted[:17] + struct.pack('<I', 10*MIB) + b'x'):
                 path.write_bytes(header + invalid + stored)
                 with self.assertRaises(ValueError):
                     read_archive(path)
+
+    def test_o2_records_keep_their_own_limits_and_header_rules(self):
+        compress = self.compressor()
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'o2.apkr'
+
+            def write(body, n):
+                frame = compress(body)
+                path.write_bytes(struct.pack('<8sQBQQQ', b'ZZJZZH01', n, 71, n, len(body),
+                                             len(frame)) + frame)
+
+            # A 70 record can require too much work space even when both
+            # the predicted length and the output fit the outer O2 limits.
+            for mode, n, plain, corr in [(70, 6*MIB, 12*MIB, 1), (69, 1, 1, 0),
+                                        (0, 1, 0, 1), (72, 1, 0, 0)]:
+                write(struct.pack('<BIIII', mode, n, 1, plain, corr) + b'x', n)
+                with self.assertRaises(ValueError):
+                    read_archive(path)
+            write((struct.pack('<BIIII', 70, 5*MIB, 1, 9*MIB, 1) + b'x') * 5, 25*MIB)
+            file, stream = analyze(path, 4)
+            self.assertEqual((file['worker_budget_mib'], stream['worker_budget_mib']), (60, 60))
+            self.assertEqual((file['queue_budget_mib'], stream['queue_budget_mib']), (74, 60))
+            self.assertEqual(file['minimum_budget_mib'], 25)
 
     def test_stream_matches_exhaustive_out_of_order_completion(self):
         frames = [Frame(n, n + extra) for n, extra in

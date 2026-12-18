@@ -1,12 +1,21 @@
-use apk_replay::{plan_split, SplitPart};
+use apk_replay::{plan_split, plan_split_auto, SplitPart};
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
-pub(super) fn run(input: &Path, output: &Path, count: usize) -> io::Result<(u64, u64)> {
+pub(super) enum Count {
+    Exact(usize),
+    Auto,
+}
+
+pub(super) fn run(input: &Path, output: &Path, count: Count) -> io::Result<(u64, u64, usize)> {
     let mut source = File::open(input)?;
     let input_bytes = source.metadata()?.len();
-    let parts = plan_split(&mut source, count)?;
+    let parts = match count {
+        Count::Exact(n) => plan_split(&mut source, n)?,
+        Count::Auto => plan_split_auto(&mut source)?,
+    };
+    let count = parts.len();
     let staging = tempfile::Builder::new()
         .prefix(".storepack-split-")
         .tempdir_in(super::output_parent(output))?;
@@ -34,7 +43,7 @@ pub(super) fn run(input: &Path, output: &Path, count: usize) -> io::Result<(u64,
     }
     fs::rename(staging.path(), output)?;
     drop(staging.keep());
-    Ok((input_bytes, output_bytes))
+    Ok((input_bytes, output_bytes, count))
 }
 
 fn filename(index: usize, count: usize) -> String {

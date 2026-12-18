@@ -10,6 +10,8 @@ fn deflate(bytes: &[u8], level: u32) -> Vec<u8> {
 
 #[path = "roundtrip/o2.rs"]
 mod o2;
+#[path = "roundtrip/o3.rs"]
+mod o3;
 #[path = "roundtrip/split.rs"]
 mod split;
 
@@ -19,7 +21,7 @@ fn packets(wire: &[u8]) -> Vec<(u8, usize, &[u8])> {
     let mut frames = Vec::new();
     while !bytes.is_empty() {
         let mode = bytes[0];
-        let (header, size, length) = if matches!(mode, 68 | 71) {
+        let (header, size, length) = if matches!(mode, 68 | 71 | 72) {
             let header = if mode == 68 { 17 } else { 25 };
             (
                 header,

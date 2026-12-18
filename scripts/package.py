@@ -60,7 +60,7 @@ def collect_licenses(target, destination):
 
 def copy_documents(contents, version):
     """Resolve source-tree links against the matching release tag in CLI archives."""
-    docs = ('LICENSE', 'README.md', 'THIRD-PARTY.md', 'docs/o2.md')
+    docs = ('LICENSE', 'README.md', 'THIRD-PARTY.md', 'docs/o2.md', 'docs/o3.md')
     repo = 'https://github.com/zzjzzj1/storepack-apk'
 
     def link(match):

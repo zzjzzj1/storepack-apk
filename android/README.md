@@ -1,14 +1,15 @@
 # StorePack Android SDK
 
-[配套 Android AAR](demo/libs/) · [安装会话示例](examples/StoreInstall.java) · [分段还原](#分段还原) · [Demo](demo/)
+[配套 Android AAR](demo/libs/) · [安装会话示例](examples/StoreInstall.java) · [分段还原](#分段还原) · [缓存续传](#断网后复用本地缓存) · [Demo](demo/)
 
 服务端使用 StorePack CLI 生成 `.apkr`，客户端通过 AAR 还原原始签名 APK。支持 Android 7.0（API 24）及以上的 **32 位和 64 位 ARM 进程**。
 
-同一个 AAR 支持 O1、[O2](../docs/o2.md) 和分段还原。服务端通过 [v0.8.0 CLI](https://github.com/zzjzzj1/storepack-apk/releases/tag/v0.8.0) 选择模式，解码器自动识别每个帧的处理方式，无需在 Java 层传入 `-O2`。
+服务端选择 O1、[O2](../docs/o2.md) 或 [O3](../docs/o3.md) 打包。客户端按帧头自动识别，Java 调用无须传入模式。商店应按客户端支持的格式下发对应分发包。
 
 - **O1 适合保留现有下载链路的商店。** 下载器照常完成整包下载和断点续传，在安装前用 `restoreFile` 生成 APK，或用 `restore` 直接写入安装会话。
 - **DEX 已免压缩的应用建议直接使用 O2。** 如果 SO 也以 ZIP STORED 保存，整包下载完成后优先用 [`restoreFile`](#4-restorefile-还原到本地-apk)。在 [100 款 DEX/SO 免压缩模拟包的真机测试](../README.md#真机基准)中，多线程文件还原可以比单线程 Zstd JNI 更快。顺序输出和分片接口的耗时需分别评估。
 - **O2 需要重建压缩流时，推荐分片下载，边下载边还原。** 服务端用 [`split`](../README.md#服务端分片下载) 生成独立分片。下载器将每片的 HTTP 响应流交给 [`restoreSegment(input, workingApk, part.apkOffset)`](#分段还原)，让传输和解码同时进行。各片可乱序完成，中断后只需重试失败的分片。
+- **O3 适合优先减少下载量的商店。** 建议用 `split --parts auto` 独立下发每个外层帧。客户端可以在单片内并行还原记录，断网后[复用本地缓存](#断网后复用本地缓存)。建议保留自动预算。
 
 **StorePack 提供两个整包接口和三个分段接口**，都需要在工作线程同步调用，成功时返回本次写出的 APK 字节数。
 
@@ -24,16 +25,16 @@
 | 先完成下载和断点续传，再写入系统安装会话 | `restore(fileInput, sessionOutput)` | 已下载的 APKR 和会话内的一份 APK |
 | 已能取得完整 HTTP 响应流，边下载边写入系统安装会话 | `restore(responseInput, sessionOutput)` | 仅会话内的 APK，下载器自行缓存的内容另计 |
 | 分片按序交付到同一个安装会话 | `restoreSegment(partInput, sessionOutput)` | 会话内的一份 APK |
-| 分片到达顺序不固定，下载完成前就要开始还原 | `restoreSegment(partInput, workingApk, apkOffset)` | 共享的 APK 工作文件 |
+| 分片到达顺序不固定，下载完成前就要开始还原 | `restoreSegment(partInput, workingApk, apkOffset)` | 共享的 APK 工作文件，可选[缓存未完成分片](#断网后复用本地缓存) |
 | 分片已下载到本地，按片重试或跨进程续传 | `restoreFileSegment(partFile, workingApk, apkOffset)` | 分片文件和共享的 APK 工作文件 |
 
 ## 1. 接入 AAR
 
-从 [Release](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.8.0/storepack-android-0.8.0.aar) 或 [demo/libs/](demo/libs/) 取得 `storepack-android-0.8.0.aar`，复制到应用模块的 `app/libs/`，在 `app/build.gradle.kts` 或 `app/build.gradle` 中添加依赖。
+从 [Release 下载 Android AAR](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.9.0/storepack-android-0.9.0.aar)，或直接使用 [Demo 随附的 AAR](demo/libs/storepack-android-0.9.0.aar)。同一份 AAR 支持 O1、O2 和 O3。将文件放入应用模块的 `app/libs/`，在 `app/build.gradle.kts` 或 `app/build.gradle` 中添加依赖。
 
 ```kotlin
 dependencies {
-    implementation(files("libs/storepack-android-0.8.0.aar"))
+    implementation(files("libs/storepack-android-0.9.0.aar"))
 }
 ```
 
@@ -48,12 +49,24 @@ AAR 包含 Java API、R8 规则和 Zstd 解码器。添加这一项依赖即可�
 
 ## 2. 服务端生成分发包
 
-在签名完成后运行以下命令。客户端 SDK 不包含打包入口。
+签名完成后，按分发方式选择一种打包命令。客户端 SDK 不包含打包入口。
+
+**整包下载**可使用默认的 O1，或在 `pack` 时指定 `-O2`。
 
 ```sh
 storepack-apk pack base.apk base.apkr --level 19 --threads 8
 storepack-apk restore base.apkr checked.apk
 cmp base.apk checked.apk
+```
+
+**O3 分片下载**用 `-O3` 打包并校验，再按外层帧生成独立分片。默认的 128 MiB 是每帧还原后的目标大小，下载器按清单中各片的 `apkrLength` 安排网络请求。
+
+```sh
+set -e
+storepack-apk pack base.apk base-o3.apkr -O3 --threads 8
+storepack-apk restore base-o3.apkr checked-o3.apk
+cmp base.apk checked-o3.apk
+storepack-apk split base-o3.apkr parts --parts auto
 ```
 
 分发前建议试还原并逐字节比对。商店清单应提供原 APK 字节数、APKR 下载字节数、分发格式及对应 URL，并保留可回退的原包地址。
@@ -78,12 +91,16 @@ StorePack configured = new StorePack.Builder()
 | 参数 | 默认值 | 含义 |
 | --- | ---: | --- |
 | `setThreads(int)` | 4 | 1～16 个解码工作线程，额外的调用线程负责协调和流式 I/O |
-| `setBufferBudgetMiB(int)` | O1 为 40，O2 为 100 | 每次还原的在途分包共享预算，单位 MiB，最低 25 MiB（`StorePack.MIN_BUFFER_BUDGET_MIB`）。预算较小时可能降低并行度 |
+| `setBufferBudgetMiB(int)` | O1 为 40，O2 为 100，O3 为 133 | 每次还原的在途分包共享预算，单位 MiB，最低 25 MiB（`StorePack.MIN_BUFFER_BUDGET_MIB`）。预算较小时可能降低并行度 |
 | `setMaxApkBytes(long)` | 4 GiB | 允许输出的最大 APK 字节数，必须大于 0。32 位进程的有效上限最多为 4,294,967,295 字节。SDK 在分配 APK 输出空间或写出首字节前检查声明大小 |
 
-所有接口都支持自动预算。每次调用从 40 MiB 开始，遇到首个 O2 结构化分包时提高到 100 MiB，按需分配，无需预读整个文件。没有结构化分包时保持 40 MiB。调用 `setBufferBudgetMiB(40)` 后，O1 和 O2 都固定使用 40 MiB。调用方也可以指定其他不低于 25 MiB 的值。
+所有接口都支持自动预算。每次调用从 40 MiB 开始，读到首个 O2 结构化帧时提高到 100 MiB，读到 O3 分组帧时使用 133 MiB。缓冲区按需分配。调用 `setBufferBudgetMiB` 后，整个还原过程都使用指定预算。
 
-实例配置不可变，可跨任务复用。每次调用分别创建解码线程池并计入一份缓冲预算。并发下载多个应用或多个分片时，商店还应限制同时还原的任务数。进程 RSS 还包括 JVM、线程栈、Zstd 上下文等。每个 Java 输入流或输出流各复用一个 128 KiB 数组。大 STORED 帧还需要 Zstd 窗口，允许的窗口上限为 128 MiB。O2 为每个非空、未加密的 ZIP STORED 或 DEFLATE 类型 DEX 和 SO 单独封装一帧。大条目的帧内分段路径按 24.25 MiB 预留，可逐段读写，无需缓存整个展开文件。
+O3 需要同时容纳 Zstd 窗口、解码开销和至少一条还原记录。显式固定为 25 或 40 MiB 时，较大的 O3 帧可能触发 `IOException`。按协议上界，58 MiB 足以调度一条记录，建议保留 133 MiB 自动预算，为外层解码器和四条最大记录留出空间。详见[分包预算](../docs/o3.md#客户端调度与内存)。
+
+实例配置不可变，可跨任务复用。每次调用分别创建解码线程池并计入一份缓冲预算。并发下载多个应用或多个分片时，商店还应限制同时还原的任务数。进程 RSS 还包括 JVM、线程栈、Zstd 上下文等。每个 Java 输入流或输出流各复用一个 128 KiB 数组。大 STORED 帧还需要 Zstd 窗口，允许的窗口上限为 128 MiB。O2 为每个非空、未加密的 ZIP STORED 或 DEFLATE 类型 DEX 和 SO 单独封装一帧。
+
+O2 大条目采用结构化分段时，调用线程顺序解开一帧 Zstd，多个工作线程可并行还原帧内记录。文件接口按位置写入，顺序流在调用线程上按序交付。解码器最多预留 9 MiB，单条记录的工作区最多 16 MiB。默认预算 100 MiB，显式设置 25 MiB 时仍可逐条还原。详见[帧内调度](../docs/o2.md#大文件与流式还原)。
 
 `expectedApkBytes` 是来自可信清单的**原 APK 大小**。APKR 的 HTTP `Content-Length` 对应下载量。配置上限只限制最大值，调用方仍应核对返回字节数。
 
@@ -101,7 +118,7 @@ if (written != expectedApkBytes) {
 
 源文件须已下载完整。每个任务使用独立的应用私有目录，目标父目录须存在且可写，目标文件须尚未创建。SDK 保留源文件和已有目标。**以接口成功返回作为文件可用的信号**，轮询文件是否存在可能过早开始安装。
 
-所有 APKR 都使用同一套文件调度。工作线程按偏移独立读写各自的区间，完成一帧就释放该帧的预算。即使前面的帧尚未完成，后面的帧也能写到指定位置。SDK 在目标目录内完成写入和更名，只需一份 APK 的空间，不主动强制刷盘。多个任务竞争同一目标文件时只有一个能成功。解码失败时 SDK 清理临时文件，进程异常退出后由商店回收废弃任务目录。
+对 O1 和 O2 普通分包，工作线程按偏移独立读写各自的区间。对 O2 大条目结构帧和 O3 分组帧，调用线程顺序解开外层帧，工作线程并行处理记录并写到各自的偏移。任务完成即释放相应预算。即使前面的帧尚未完成，后面的帧也能写到指定位置。SDK 在目标目录内完成写入和更名，只需一份 APK 的空间，不主动强制刷盘。多个任务竞争同一目标文件时只有一个能成功。解码失败时 SDK 清理临时文件，进程异常退出后由商店回收废弃任务目录。
 
 ## 5. restore 顺序写入安装会话
 
@@ -136,14 +153,15 @@ HTTP 响应输入流 ──────┘                       ↑
 
 ### 分段还原
 
-服务端运行 `storepack-apk split base.apkr parts --parts 8` 生成 8 个可独立还原的分片和 [manifest.json](../README.md#服务端分片下载)。分片数量不能超过原包的外层帧数。三个接口都从一份分片文件的开头读到 EOF，不能直接输入原始 APKR 中间的一段字节。每个分片只还原出 APK 的一部分。
+服务端用 `split` 生成独立分片和 [manifest.json](../README.md#服务端分片下载)。使用 `--parts auto` 时每帧一片，使用 `--parts N` 时按下载大小合并相邻帧。分片数量不能超过原包的外层帧数。三个分段接口都从独立分片的开头读到 EOF，不能直接输入原始 APKR 中间的一段字节。
+
+O3 推荐每帧一片。若一个分片包含多个外层帧，重新调用 SDK 时需从该片的第一帧开始。详见[分组与恢复粒度](../docs/o3.md#选择恢复粒度)。
 
 **准备分片任务。** 以下示例中的 `manifest`、`part` 是下载器从可信清单解析出的对象。长度和偏移按 Java `long` 处理。核对每片的下载字节数 `part.apkrLength`，按 `index` 检查所有 `apkOffset` 和 `apkLength` 连续且无重叠，总长应等于 `manifest.apkLength`。重试时使用同一版本的清单和分片。`responseBody` 是当前分片从首字节开始的 HTTP 响应流，可在下载过程中直接读取。
 
 ```java
 StorePack decoder = new StorePack.Builder()
         .setThreads(2)
-        .setBufferBudgetMiB(25)
         .setMaxApkBytes(part.apkLength)
         .build();
 ```
@@ -159,7 +177,7 @@ try (InputStream input = responseBody) {
 }
 ```
 
-**O2 推荐方式，边下载边定位写入同一个工作文件。** 下载器只在新建任务时执行一次初始化。以下文件保存在应用私有目录，父目录需已存在。
+**O2 和 O3 推荐边下载边定位写入同一个工作文件。** 下载器只在新建任务时执行一次初始化。以下文件保存在应用私有目录，父目录需已存在。
 
 ```java
 File workingApk = File.createTempFile("storepack-", ".apk.tmp", taskDir);
@@ -168,7 +186,7 @@ try (java.io.RandomAccessFile f = new java.io.RandomAccessFile(workingApk, "rw")
 }
 ```
 
-任务可以按任意顺序执行。网络流直接写文件只通过 JNI 读取输入，解码后的数据在原生层定位写入。
+各片可以按任意顺序执行。使用网络输入流时，SDK 通过 JNI 读取输入，在原生层从 `apkOffset` 起按序写出该片。使用本地分片文件时，工作线程可直接写入片内不同偏移。
 
 ```java
 try (InputStream input = responseBody) {
@@ -184,9 +202,115 @@ long written = decoder.restoreFileSegment(partFile, workingApk, part.apkOffset);
 if (written != part.apkLength) throw new IOException("Incomplete segment");
 ```
 
-文件目标由调用方管理。SDK 不创建、清空、更名或删除它。只允许同时写入互不重叠的区间，写入期间不能替换或调整文件大小。每次调用拥有独立的线程和缓冲预算。例如两个并发分片各使用 2 个工作线程、25 MiB 分包预算，合计最多 4 个工作线程、50 MiB 分包预算，进程总内存另计。
+文件目标由调用方管理。SDK 不创建、清空、更名或删除它。只允许同时写入互不重叠的区间，写入期间不能替换或调整文件大小。每次调用拥有独立的线程和缓冲预算。例如两个并发的 O1 分片各使用 2 个工作线程、25 MiB 分包预算，合计最多 4 个工作线程、50 MiB 分包预算，进程总内存另计。
 
-**恢复与交付。** 仅当调用成功且字节数吻合后才记录该片完成。某片失败时，等待该任务退出，再从该片开头覆盖原区间。继续已有任务时复用原工作文件，校验已完成的部分。文件长度在初始化时就已设定，不能用于判断任务完成。所有分片完成并通过整包校验后，由商店交付 APK。
+**恢复与交付。** 每份清单使用独立的工作文件。同一文件区间由下载器保证同一时间只有一个写入任务，SDK 不跨调用加锁。请求取消后，等原还原调用实际返回或抛出异常，再从该片开头覆盖原区间。只收到取消通知就重试，旧任务仍可能写入。仅当调用成功且字节数吻合后才记录该片完成。继续已有任务时复用原工作文件，校验已完成的部分。文件长度在初始化时就已设定，不能用于判断任务完成。所有分片完成并通过整包校验后，由商店交付 APK。
+
+### 断网后复用本地缓存
+
+**网络续传用已缓存的压缩字节数，写入 APK 用清单里的 `apkOffset`。** 如果上一次还原已经退出，新的 `restoreSegment` 调用要从该片第一个字节开始解码。下载器用 [`SequenceInputStream`](https://developer.android.com/reference/java/io/SequenceInputStream) 依次提供缓存前缀和网络后缀，已缓存的部分只需在本地重读。
+
+#### 哪些数据需要保留
+
+以下做法适用于服务端用 `split` 生成的**独立分片 URL**。下载器把任务和同一份发布清单绑定，记录工作文件路径、分片标识、资源版本和已完成的分片。不同打包结果即使 APK 版本号相同，也要分开管理。
+
+- **已完成的分片**保留在工作 APK 中。重启时核对已完成区间，跳过校验通过的分片。不要重新创建或清空工作文件。
+- **未完成的分片**各用一个私有的 `.partial` 文件。首次下载时，每读到一段网络数据，就把相同的字节追加到该片缓存并交给 SDK。只保存从第 0 字节开始的连续压缩数据，不要预分配这个缓存文件。若下载器本身有缓存，可直接复用。
+- **重试时**先等旧调用退出，再确认缓存与当前分片的身份匹配。固定本次可用的前缀长度 `K`。即使缓存继续增长，本次也只从本地读取前 `K` 字节。
+
+#### 下载到 24 MiB 时进程退出
+
+假设分片大小为 64 MiB，缓存中有完整的前 24 MiB。重启后只需再下载 **40 MiB**，解码器仍会处理完整的 64 MiB。下表数值仅作示意，Java 中的偏移和长度均用 `long` 表示字节数。
+
+| 变量 | 示例值 | 用途 |
+| --- | ---: | --- |
+| `part.apkrLength` | 64 MiB | 独立分片文件的总下载量，包含分片头 |
+| `K` | 24 MiB | HTTP 请求从分片内偏移 25,165,824 字节处开始，偏移从 0 计 |
+| `part.apkOffset` | 128 MiB | 在工作 APK 的这个位置开始覆盖该片的输出 |
+| `part.apkLength` | 96 MiB | 本片应写出的 APK 字节数，写入区间为 [128, 224) MiB |
+
+```mermaid
+sequenceDiagram
+    participant C as 本地分片缓存
+    participant D as 商店下载器
+    participant N as CDN
+    participant S as StorePack
+    participant A as 工作 APK
+    D->>C: 核对分片身份，固定前缀为 24 MiB
+    D->>N: 请求从 24 MiB 开始的后缀
+    N-->>D: 206，确认资源和范围
+    D->>S: restoreSegment(组合流, 工作文件, apkOffset)
+    C-->>S: 先读本地 24 MiB
+    S->>A: 从 128 MiB 开始覆盖旧输出
+    loop 本地前缀读完后，逐段读取剩余 40 MiB
+        N-->>D: 新的压缩字节
+        D->>C: 仅追加新字节
+        D-->>S: 返回同一段字节
+        S->>A: 继续写入本片
+    end
+    S-->>D: 成功返回 96 MiB
+    D->>D: 校验并持久化完成状态
+    D->>C: 清理该片缓存
+```
+
+#### HTTP 请求与 Java 接入
+
+示例用强 ETag 标识分片。分片 URL 和 ETag 由商店提供或由下载器记录，`split` 生成的清单只描述布局。请求的范围相对于独立的 `part.file`，无需加上 `sourceOffset` 或 `apkOffset`。使用原始字节传输，避免 HTTP 内容编码改变字节偏移。
+
+```http
+GET /parts/part-0001.apkr HTTP/1.1
+Host: cdn.example.com
+Accept-Encoding: identity
+Range: bytes=25165824-
+If-Range: "part-v1"
+```
+
+```http
+HTTP/1.1 206 Partial Content
+ETag: "part-v1"
+Content-Range: bytes 25165824-67108863/67108864
+Content-Length: 41943040
+```
+
+[`ResumePart.java`](examples/ResumePart.java) 是商店侧示例，可配合现有的 `HttpURLConnection` 下载器。传入尚未连接的 GET 请求。示例要求服务端返回预期的强 ETag，校验响应后才打开缓存写入端。已有完整分片时直接调用 `restoreFileSegment`，无需联网。
+
+```java
+HttpURLConnection request = (HttpURLConnection) partUrl.openConnection();
+try {
+    request.setConnectTimeout(connectTimeoutMs);
+    request.setReadTimeout(readTimeoutMs);
+    ResumePart.restore(request, strongETag, partialFile, part.apkrLength,
+                       workingApk, part.apkOffset, part.apkLength);
+} finally {
+    request.disconnect();
+}
+// 完成商店校验，持久化分片完成标记，再删除 partialFile。
+```
+
+组合流的关键是**先读缓存，再读网络**。示例中的 `Slice` 限定每段的长度。第一段只读，第二段在读取网络响应时同时追加缓存。两个流不会在内存中拼成一个大数组。
+
+```java
+try (InputStream fullPart = new SequenceInputStream(
+        new Slice(cache, start, null),
+        new Slice(body, apkrLength - start, append))) {
+    written = sdk.restoreSegment(fullPart, workingApk, apkOffset);
+}
+```
+
+#### 断开后怎样选择恢复路径
+
+| 情况 | 下载器处理 |
+| --- | --- |
+| 同一次 `read()` 内可以重连 | 从下一个尚未交给 SDK 的字节续传，重连期间不返回 EOF。连续的输入可保留当前解码状态 |
+| 调用已失败或进程重启 | 从当前可信缓存长度重新请求。若再次中断时缓存已增至 36 MiB，下次只需下载 28 MiB，并从该片开头重新解码 |
+| 返回 `206` | 核对资源标识、内容编码、`Content-Range` 的起止位置及总长。只有与预计后缀完全一致时才拼接 |
+| 返回 `200` 完整分片 | 确认是同一资源后，从零重写当前片的缓存，不能把完整响应接在旧前缀后 |
+| 资源已改变、范围不符或返回 `416` | 停止拼接，重新核对清单和本地缓存。不能确认前缀有效时，丢弃该片缓存并重新下载。新版本使用独立任务 |
+| 缓存完整但内容校验失败 | 丢弃损坏的缓存，重新获取该片，避免反复重放相同的坏数据 |
+
+只在 SDK 成功返回、下载和输出长度符合清单、商店校验通过后记录分片完成。若要求掉电后也能恢复，应先确保对应文件数据已持久化，或在重启时重新校验。所有分片完成后再做整包校验并交付安装。直接写入顺序输出流时无法通过 `apkOffset` 覆盖旧字节，安装会话失败时按[会话示例](#5-restore-顺序写入安装会话)重建。
+
+参考 [HTTP If-Range](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.5) 和 [206 单段响应](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.7.1)。
 
 ## 6. 失败处理
 
@@ -202,12 +326,13 @@ if (written != part.apkLength) throw new IOException("Incomplete segment");
 
 ```sh
 rustup target add aarch64-linux-android armv7-linux-androideabi
+cargo build --release --locked --bin storepack-apk
 python3 android/build.py
 python3 android/test.py
 python3 android/test.py --device YOUR_ADB_SERIAL \
-    --aar dist/android/storepack-android-0.8.0.aar
+    --aar dist/android/storepack-android-0.9.0.aar
 ```
 
-AAR 和 SHA-256 校验文件位于 `dist/android/`。构建脚本同时更新 [demo/libs/](demo/libs/) 中的 AAR 和版本文件。设备测试需要 `ANDROID_HOME`、SDK Platform 和 Build Tools。测试使用 CLI 生成的 O1 和 O2 分片，验证经 R8 优化后的五个接口，覆盖顺序输出、并发定位写入、越界拒绝和单片失败重试。
+AAR 和 SHA-256 校验文件位于 `dist/android/`。构建脚本同时更新 [demo/libs/](demo/libs/) 中的 AAR 和版本文件。设备测试需要 `ANDROID_HOME`、SDK Platform 和 Build Tools。测试使用 CLI 生成的 O1、O2、O3 分片，验证经 R8 优化后的五个接口，覆盖顺序输出、并发定位写入、越界拒绝和单片失败重试。
 
-设备测试默认按设备报告的 ABI 顺序选择首个支持的架构。可加 `--abi armeabi-v7a` 或 `--abi arm64-v8a` 指定测试进程，设备须支持对应架构。主机和设备测试均可加 `--large`，逐字节核对文件和流式接口超过 2 GiB 的合成输出，并验证两种定位写入接口能在 2 GiB 以后的偏移还原 O1 和 O2 分片。运行前请预留至少 2.5 GiB 可用存储。
+设备测试默认按设备报告的 ABI 顺序选择首个支持的架构。可加 `--abi armeabi-v7a` 或 `--abi arm64-v8a` 指定测试进程，设备须支持对应架构。主机和设备测试均可加 `--large`，逐字节核对文件和流式接口超过 2 GiB 的合成输出，并验证两种定位写入接口能在 2 GiB 以后的偏移还原 O1、O2、O3 分片。运行前请预留至少 2.5 GiB 可用存储。

@@ -11,7 +11,7 @@ import tempfile
 import zipfile
 
 from build import ABIS, HERE, ROOT, MAIN, LIB, archive
-from smoke import make_fixture, pack_structured
+from smoke import make_fixture, pack_structured, pack_grouped
 
 
 def run(*args, cwd=ROOT, **kwargs):
@@ -21,6 +21,17 @@ def run(*args, cwd=ROOT, **kwargs):
 def fixtures(work):
     run('cargo', 'build', '--release', '--locked', '--bin', 'storepack-apk')
     pack_structured(ROOT / 'target/release/storepack-apk', work / 'o2.apk', work / 'o2.apkr')
+    # Give the DEX a tail beyond the 12 MiB whole-entry limit. The middle
+    # download part must be a real mode 71 frame with several records.
+    with zipfile.ZipFile(work / 'o2.apk') as src:
+        dex = bytearray(src.read('classes.dex'))
+    dex.extend(bytes(13 << 20))
+    dex[32:36] = len(dex).to_bytes(4, 'little')
+    with zipfile.ZipFile(work / 'o2-large.apk', 'x') as dst:
+        dst.writestr(zipfile.ZipInfo('classes.dex'), dex)
+    run(ROOT / 'target/release/storepack-apk', 'pack', work / 'o2-large.apk',
+        work / 'o2-large.apkr', '-O2', '--level', '3', '--threads', '2')
+    pack_grouped(ROOT / 'target/release/storepack-apk', work / 'o3.apk', work / 'o3.apkr')
     for name in ('regular', 'stored'):
         apk, wire = work / f'{name}.apk', work / f'{name}.apkr'
         make_fixture(apk)
@@ -34,15 +45,21 @@ def fixtures(work):
             if f.read(8) != b'ZZJZZH01':
                 raise RuntimeError('Unexpected StorePack magic')
     # Use the CLI's actual parts and APK ranges on both the JVM and ART.
-    for name in ('stored', 'o2'):
+    for name in ('stored', 'o2', 'o2-large', 'o3'):
         parts = work / f'{name}-parts'
         run(ROOT / 'target/release/storepack-apk', 'split', work / f'{name}.apkr', parts,
-            '--parts', '3')
+            '--parts', 'auto' if name == 'o3' else '3')
         manifest = json.loads((parts / 'manifest.json').read_text())
+        if manifest['partCount'] != 3:
+            raise RuntimeError('Expected three independently restorable fixtures')
         with (work / f'{name}.ranges').open('w', encoding='ascii') as out:
             for i, part in enumerate(manifest['parts']):
                 (parts / part['file']).rename(work / f'{name}-part-{i}.apkr')
                 print(part['apkOffset'], part['apkLength'], file=out)
+    with (work / 'o2-large-part-1.apkr').open('rb') as f:
+        f.seek(16)
+        if f.read(1) != bytes([71]):
+            raise RuntimeError('Expected an O2 large-entry frame')
 
 
 def javac(work, *args):

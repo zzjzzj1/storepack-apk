@@ -22,7 +22,7 @@ public final class StorePack {
     private final long bufferBudgetBytes;
     private final long maxApkBytes;
 
-    /** Uses 4 workers, automatic packet budgeting (O1 40 MiB, O2 100 MiB)
+    /** Uses 4 workers, automatic packet budgeting (O1 40 MiB, O2 100 MiB, O3 133 MiB)
      * and a 4 GiB output limit (4 GiB minus one byte on ARMv7). */
     public StorePack() {
         this(new Builder());
@@ -139,9 +139,11 @@ public final class StorePack {
             return this;
         }
 
-        /** Fixes the packet budget for O1 and O2 (minimum 25 MiB). Without this
-         * setting, each restore starts at 40 MiB and uses 100 MiB from its
-         * first structured O2 frame. This is not a process memory limit. */
+        /** Fixes the packet budget (minimum 25 MiB). Without this
+         * setting, each restore starts at 40 MiB and uses 100 MiB from the
+         * first structured O2 frame or 133 MiB for O3. O3 requires room for the
+         * Zstd window, decoder overhead and one record. An insufficient
+         * budget results in IOException. This is not a process memory limit. */
         public Builder setBufferBudgetMiB(int mib) {
             if (mib < MIN_BUFFER_BUDGET_MIB) {
                 throw new IllegalArgumentException("bufferBudgetMiB must be at least "

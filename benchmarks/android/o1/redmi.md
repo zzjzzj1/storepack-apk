@@ -2,7 +2,7 @@
 
 [基准说明](../README.md) · [下载大小](../sizes.md) · [逐应用结果](results.csv)
 
-25060RK16C，MT6991，Android 17，arm64-v8a，StorePack SDK 0.7.1。每项为 6 轮交错测量的耗时中位数，单位为毫秒。每行对应整份输入。差值为 O1 减去 Zstd JNI，负值表示 O1 更快。增量内存测试中。
+25060RK16C，MT6991，Android 17，arm64-v8a，StorePack SDK 0.7.1。每项为 6 轮交错测量的耗时中位数，单位为毫秒。每行对应整份输入。差值为 O1 减去 Zstd JNI，负值表示 O1 更快。
 
 [原签名包 · 冷读](#original-cold) · [原签名包 · 热读](#original-warm)
 

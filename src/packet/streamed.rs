@@ -1,13 +1,12 @@
 //! One Zstd frame for a large DEX or SO. Its uncompressed contents are a sequence
 //! of bounded replay records. A record never contains a nested Zstd frame.
-use super::{Buffer, Info, PREDICTED, STRUCTURED};
+use super::{records, Info, PREDICTED, STRUCTURED};
 use crate::bytes::{invalid, Cursor, Result};
-use crate::stored;
-use std::io::{Read, Write};
+use std::io::Read;
 
 pub(crate) const WINDOW_LOG: u32 = 23;
 const WORK: usize = 16 << 20;
-pub(super) const RESERVATION: usize = WORK + (1 << WINDOW_LOG) + stored::IO_BYTES;
+pub(super) const RESERVATION: usize = WORK + (1 << WINDOW_LOG) + records::DECODER_OVERHEAD;
 const RECORD: usize = 17;
 
 pub(crate) fn fits(info: Info) -> bool {
@@ -48,18 +47,28 @@ fn read_header(mut c: Cursor<'_>) -> Result<Info> {
     Ok(info)
 }
 
+/// Walk the selected plans without emitting a nested Zstd frame.
+pub(crate) fn visit(
+    records: &[u8],
+    mut consume: impl FnMut(Info, &[u8]) -> Result<()>,
+) -> Result<()> {
+    let mut input = Cursor(records);
+    while !input.0.is_empty() {
+        let info = read_header(Cursor(input.take(RECORD)?))?;
+        consume(info, input.take(info.plan)?)?;
+    }
+    Ok(())
+}
+
 /// Server-only. Keep the original record boundaries, including raw records.
 /// Only one additional whole-entry plan has to be live at any time.
 pub(crate) fn map_records(
     records: &[u8],
     mut transform: impl FnMut(&[u8], usize) -> Result<Option<Vec<u8>>>,
 ) -> Result<Option<Vec<u8>>> {
-    let mut input = Cursor(records);
     let mut out = Vec::new();
     let mut changed = false;
-    while !input.0.is_empty() {
-        let info = read_header(Cursor(input.take(RECORD)?))?;
-        let body = input.take(info.plan)?;
+    visit(records, |info, body| {
         if info.mode != 0 {
             if let Some(alt) = transform(body, info.corrections)? {
                 let new = Info {
@@ -69,51 +78,24 @@ pub(crate) fn map_records(
                 if fits(new) {
                     append(&mut out, new, &alt)?;
                     changed = true;
-                    continue;
+                    return Ok(());
                 }
             }
         }
-        append(&mut out, info, body)?;
-    }
+        append(&mut out, info, body)
+    })?;
     Ok(changed.then_some(out))
 }
 
-pub(super) fn restore(
-    packet: Info,
-    source: &mut impl Read,
-    destination: &mut impl Write,
-) -> Result<()> {
-    stored::with_decoder(
-        source,
-        packet.plan,
-        packet.compressed,
-        WINDOW_LOG,
-        |reader| {
-            let mut output = packet.output;
-            let mut plan = packet.plan;
-            while output != 0 {
-                if plan < RECORD {
-                    return Err(invalid("short structured record header"));
-                }
-                let mut header = [0; RECORD];
-                reader.read_exact(&mut header)?;
-                plan -= RECORD;
-                let info = read_header(Cursor(&header))?;
-                if info.output > output || info.plan > plan {
-                    return Err(invalid("invalid structured replay lengths"));
-                }
-                let mut body = Buffer::new(info.plan)?;
-                reader.read_exact(&mut body)?;
-                destination.write_all(&info.replay_owned(body)?)?;
-                plan -= info.plan;
-                output -= info.output;
-            }
-            if plan != 0 {
-                return Err(invalid("unused structured records"));
-            }
-            Ok(())
-        },
-    )
+/// Mode 71 always carries both lengths, including for raw records.
+pub(super) fn next_header(reader: &mut dyn Read, plan: &mut usize) -> Result<Info> {
+    if *plan < RECORD {
+        return Err(invalid("short structured record header"));
+    }
+    let mut header = [0; RECORD];
+    reader.read_exact(&mut header)?;
+    *plan -= RECORD;
+    read_header(Cursor(&header))
 }
 
 #[cfg(test)]

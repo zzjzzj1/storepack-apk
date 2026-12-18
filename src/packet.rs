@@ -12,6 +12,8 @@ use std::ops::{Deref, DerefMut};
 use std::sync::mpsc::{self, Receiver};
 use std::time::Instant;
 
+pub(crate) mod o3;
+pub(crate) mod records;
 pub(crate) mod split;
 pub(crate) mod streamed;
 
@@ -27,6 +29,7 @@ pub(crate) const STORED: u8 = 68;
 pub(crate) const STRUCTURED: u8 = 69;
 pub(crate) const PREDICTED: u8 = 70;
 pub(crate) const STREAMED: u8 = 71;
+pub(crate) const GROUPED: u8 = 72;
 pub(crate) const STORED_CHUNK: usize = 32 << 20;
 pub(crate) const TARGET: usize = 2 << 20;
 pub(crate) const MAX_OUTPUT: usize = 8 << 20;
@@ -47,15 +50,16 @@ pub(crate) enum Budget {
 
 impl Budget {
     pub(crate) fn for_mode(&mut self, mode: u8) -> usize {
-        match *self {
-            Self::Fixed(bytes) => bytes,
-            Self::Auto if matches!(mode, STRUCTURED | PREDICTED | STREAMED) => {
-                const O2: usize = 100 << 20;
-                *self = Self::Fixed(O2);
-                O2
-            }
-            Self::Auto => 40 << 20,
+        if let Self::Fixed(bytes) = *self {
+            return bytes;
         }
+        let bytes = match mode {
+            GROUPED => o3::DEFAULT_BUDGET,
+            STRUCTURED | PREDICTED | STREAMED => 100 << 20,
+            _ => return 40 << 20,
+        };
+        *self = Self::Fixed(bytes);
+        bytes
     }
 }
 
@@ -108,7 +112,7 @@ impl Info {
         match self.mode {
             STORED => 17,
             PREDICTED => PREDICTED_HEADER,
-            STREAMED => STREAM_HEADER,
+            STREAMED | GROUPED => STREAM_HEADER,
             _ => HEADER,
         }
     }
@@ -116,7 +120,7 @@ impl Info {
         out.push(self.mode);
         if self.streaming() {
             out.extend_from_slice(&(self.output as u64).to_le_bytes());
-            if self.mode == STREAMED {
+            if self.mode != STORED {
                 out.extend_from_slice(&(self.plan as u64).to_le_bytes());
             }
             out.extend_from_slice(&(self.compressed as u64).to_le_bytes());
@@ -130,10 +134,10 @@ impl Info {
             out.extend_from_slice(&(self.corrections as u32).to_le_bytes());
         }
     }
-    pub(super) fn read(source: &mut impl Read, remaining: usize) -> Result<Self> {
+    fn read(source: &mut impl Read, remaining: usize) -> Result<Self> {
         let mut h = [0; STREAM_HEADER];
         source.read_exact(&mut h[..HEADER])?;
-        if matches!(h[0], STORED | STREAMED) {
+        if matches!(h[0], STORED | STREAMED | GROUPED) {
             let size = if h[0] == STORED { 17 } else { STREAM_HEADER };
             source.read_exact(&mut h[HEADER..size])?;
             let length = |p: &[u8]| {
@@ -181,13 +185,21 @@ impl Info {
         } else {
             i.plan.min(i.output)
         };
+        if i.compressed == 0 || i.compressed > zstd::zstd_safe::compress_bound(bound) {
+            return Err(invalid("invalid packet lengths"));
+        }
+        i.validate_record(remaining)?;
+        Ok(i)
+    }
+    // Also applies to an uncompressed record in a grouped frame. No outer
+    // streaming mode is a valid inner record.
+    fn validate_record(self, remaining: usize) -> Result<()> {
+        let i = self;
         if i.output == 0
             || i.output > i.output_limit()
             || i.output > remaining
             || i.plan == 0
             || i.plan > MAX_PLAN
-            || i.compressed == 0
-            || i.compressed > zstd::zstd_safe::compress_bound(bound)
         {
             return Err(invalid("invalid packet lengths"));
         }
@@ -199,10 +211,10 @@ impl Info {
             }
             _ => return Err(invalid("invalid packet encoding")),
         }
-        Ok(i)
+        Ok(())
     }
     fn streaming(self) -> bool {
-        matches!(self.mode, STORED | STREAMED)
+        matches!(self.mode, STORED | STREAMED | GROUPED)
     }
     fn output_limit(self) -> usize {
         if self.mode == STRUCTURED {
@@ -247,6 +259,9 @@ impl Info {
             if self.mode == STREAMED && window > 1 << streamed::WINDOW_LOG {
                 return Err(invalid("oversized structured window"));
             }
+            if self.mode == GROUPED && window > 1 << o3::WINDOW_LOG {
+                return Err(invalid("oversized O3 window"));
+            }
         } else {
             decode::validate_frame_header(prefix, self.plan)?;
         }
@@ -274,7 +289,7 @@ impl Info {
                 let mut plain = Buffer::new(self.plain)?;
                 let (corrections, layout) = body.split_at(self.corrections);
                 structured::restore(layout, &mut plain)?;
-                deflate::predict::replay(corrections, &plain, dst)
+                deflate::predict::replay::<false>(corrections, &plain, dst)
             }
             m => format::replay_plan(body, dst, Filters::parse(m)?),
         }
@@ -289,14 +304,14 @@ impl Info {
             self.replay(&body, dst)
         }
     }
-    fn decode_owned(self, frame: Buffer) -> Result<Buffer> {
+    fn decode_owned<const DUAL: bool>(self, frame: Buffer) -> Result<Buffer> {
         self.validate(&frame)?;
         let mut body = Buffer::new(self.plan)?;
         inflate_into(&frame, &mut body)?;
         drop(frame);
-        self.replay_owned(body)
+        self.replay_owned::<DUAL>(body)
     }
-    fn replay_owned(self, body: Buffer) -> Result<Buffer> {
+    fn replay_owned<const DUAL: bool>(self, body: Buffer) -> Result<Buffer> {
         if self.mode == 0 {
             return Ok(body);
         }
@@ -307,7 +322,7 @@ impl Info {
             corrections.copy_from_slice(&body[..self.corrections]);
             drop(body);
             let mut dst = Buffer::new(self.output)?;
-            deflate::predict::replay(&corrections, &plain, &mut dst)?;
+            deflate::predict::replay::<DUAL>(&corrections, &plain, &mut dst)?;
             return Ok(dst);
         }
         let mut dst = Buffer::new(self.output)?;
@@ -320,12 +335,24 @@ impl Info {
         source: &mut impl Read,
         destination: &mut impl Write,
     ) -> Result<()> {
+        self.transfer_inner::<false>(source, destination)
+    }
+
+    // Only the server uses DUAL for checking an intermediate O3 candidate.
+    // On the wire the second predictor is exclusive to mode 72.
+    pub(super) fn transfer_inner<const DUAL: bool>(
+        self,
+        source: &mut impl Read,
+        destination: &mut impl Write,
+    ) -> Result<()> {
         if self.mode == STORED {
             stored::decode(source, destination, self.output, self.compressed)
         } else if self.mode == STREAMED {
-            streamed::restore(self, source, destination)
+            records::restore_serial::<DUAL>(self, source, destination)
+        } else if self.mode == GROUPED {
+            Err(invalid("O3 requires a bounded record reader"))
         } else {
-            destination.write_all(&self.decode_owned(read_frame(source, self)?)?)
+            destination.write_all(&self.decode_owned::<DUAL>(read_frame(source, self)?)?)
         }
     }
 }
@@ -393,6 +420,35 @@ pub(super) fn read_header(src: &mut impl Read, limit: usize) -> Result<usize> {
     Ok(n)
 }
 
+/// The first physical frame identifies a grouped archive. Its standalone
+/// parts have exactly the same property. A legacy archive can mix O1 and
+/// O2 records, but must never switch framing mid-download.
+pub(super) struct Headers {
+    remaining: usize,
+    grouped: Option<bool>,
+}
+impl Headers {
+    pub(super) fn new(size: usize) -> Self {
+        Self {
+            remaining: size,
+            grouped: None,
+        }
+    }
+
+    pub(super) fn next(&mut self, source: &mut impl Read) -> Result<Option<Info>> {
+        if self.remaining == 0 {
+            return Ok(None);
+        }
+        let info = Info::read(source, self.remaining)?;
+        let grouped = info.mode == GROUPED;
+        if *self.grouped.get_or_insert(grouped) != grouped {
+            return Err(invalid("cannot mix grouped and ordinary frames"));
+        }
+        self.remaining -= info.output;
+        Ok(Some(info))
+    }
+}
+
 pub(crate) struct Archive<'a> {
     pub size: usize,
     frames: Vec<(Info, &'a [u8])>,
@@ -401,17 +457,15 @@ impl<'a> Archive<'a> {
     pub fn parse(wire: &'a [u8], limit: usize) -> Result<Self> {
         let mut src = wire;
         let size = read_header(&mut src, limit)?;
-        let mut left = size;
+        let mut headers = Headers::new(size);
         let mut frames = Vec::new();
-        while left > 0 {
-            let info = Info::read(&mut src, left)?;
+        while let Some(info) = headers.next(&mut src)? {
             let (frame, tail) = src
                 .split_at_checked(info.compressed)
                 .ok_or_else(|| invalid("truncated packet frame"))?;
             info.validate(frame)?;
             frames.push((info, frame));
             src = tail;
-            left -= info.output;
         }
         if !src.is_empty() {
             return Err(invalid("unexpected trailing packet data"));
@@ -427,9 +481,30 @@ impl<'a> Archive<'a> {
         }
         chunks
     }
-    pub fn restore_into(&self, pool: &ThreadPool, out: &mut [u8]) -> Result<()> {
+    fn grouped(&self) -> bool {
+        self.frames.first().is_some_and(|(i, _)| i.mode == GROUPED)
+    }
+    pub fn restore_into(
+        &self,
+        pool: &ThreadPool,
+        mut policy: Budget,
+        mut out: &mut [u8],
+    ) -> Result<()> {
         if out.len() != self.size {
             return Err(invalid("destination size mismatch"));
+        }
+        if self.grouped() {
+            // A single decoder at a time, even with a memory-mapped destination.
+            for &(info, mut frame) in &self.frames {
+                records::restore_ordered(
+                    pool,
+                    info,
+                    &mut frame,
+                    &mut out,
+                    policy.for_mode(GROUPED),
+                )?;
+            }
+            return Ok(());
         }
         let chunks = self.split(out);
         pool.install(|| {
@@ -439,8 +514,19 @@ impl<'a> Archive<'a> {
                 .try_for_each(|((i, src), dst)| i.decode(src, dst))
         })
     }
-    pub fn profiled(&self, pool: &ThreadPool) -> Result<(Vec<u8>, RestoreProfile)> {
+    pub fn profiled(&self, pool: &ThreadPool, policy: Budget) -> Result<(Vec<u8>, RestoreProfile)> {
         let mut apk = decode::buffer(self.size)?;
+        if self.grouped() {
+            let t = Instant::now();
+            self.restore_into(pool, policy, &mut apk)?;
+            return Ok((
+                apk,
+                RestoreProfile {
+                    zstd: t.elapsed(),
+                    replay: std::time::Duration::ZERO,
+                },
+            ));
+        }
         let mut chunks = self.split(&mut apk);
         let t = Instant::now();
         let bodies = pool.install(|| {
@@ -492,6 +578,23 @@ struct Pending {
 
 type FinishedPacket = (usize, Result<Buffer>);
 
+// A panic must also wake a reader waiting for its final outstanding packet.
+fn run_worker(
+    sender: &mpsc::Sender<FinishedPacket>,
+    sequence: usize,
+    run: impl FnOnce() -> Result<Buffer> + std::panic::UnwindSafe,
+) {
+    match std::panic::catch_unwind(run) {
+        Ok(decoded) => {
+            let _ = sender.send((sequence, decoded));
+        }
+        Err(panic) => {
+            let _ = sender.send((sequence, Err(io::Error::other("packet worker panicked"))));
+            std::panic::resume_unwind(panic);
+        }
+    }
+}
+
 #[derive(Default)]
 struct OrderedPackets {
     pending: VecDeque<Pending>,
@@ -500,6 +603,15 @@ struct OrderedPackets {
 }
 
 impl OrderedPackets {
+    fn new(max_jobs: usize) -> Result<Self> {
+        let mut packets = Self::default();
+        packets
+            .pending
+            .try_reserve_exact(max_jobs)
+            .map_err(|_| io::ErrorKind::OutOfMemory)?;
+        Ok(packets)
+    }
+
     fn has_room(&self, peak: usize, budget: usize, max_jobs: usize) -> bool {
         self.pending.len() < max_jobs && peak <= budget - self.held
     }
@@ -556,31 +668,34 @@ pub(crate) fn restore_stream(
     mut policy: Budget,
 ) -> Result<usize> {
     let size = read_header(&mut source, limit)?;
-    let mut remaining = size;
+    let mut headers = Headers::new(size);
     let synchronous = pool.current_num_threads() == 1 || pool.current_thread_index().is_some();
-    while remaining != 0 {
-        let info = Info::read(&mut source, remaining)?;
+    while let Some(info) = headers.next(&mut source)? {
+        if matches!(info.mode, GROUPED | STREAMED) {
+            records::restore_ordered(
+                pool,
+                info,
+                &mut source,
+                &mut destination,
+                policy.for_mode(info.mode),
+            )?;
+            continue;
+        }
         if info.memory() > policy.for_mode(info.mode) {
             return Err(invalid("packet exceeds streaming buffer budget"));
         }
         info.transfer(&mut source, &mut destination)?;
-        remaining -= info.output;
         if !synchronous {
             break;
         }
     }
-    if remaining != 0 {
+    if headers.remaining != 0 {
         let (sender, finished) = mpsc::channel();
         let sender = &sender;
         pool.in_place_scope_fifo(|scope| -> Result<()> {
-            let mut packets = OrderedPackets::default();
             let max_jobs = pool.current_num_threads().saturating_mul(2).min(16);
-            packets
-                .pending
-                .try_reserve_exact(max_jobs)
-                .map_err(|_| io::ErrorKind::OutOfMemory)?;
-            while remaining != 0 {
-                let info = Info::read(&mut source, remaining)?;
+            let mut packets = OrderedPackets::new(max_jobs)?;
+            while let Some(info) = headers.next(&mut source)? {
                 let budget = policy.for_mode(info.mode);
                 let peak = info.memory();
                 if peak > budget {
@@ -591,26 +706,18 @@ pub(crate) fn restore_stream(
                 {
                     packets.collect(&finished, &mut destination, true)?;
                 }
-                remaining -= info.output;
-                if info.streaming() {
+                if info.mode == STREAMED {
+                    records::restore_ordered(pool, info, &mut source, &mut destination, budget)?;
+                    continue;
+                }
+                if info.mode == STORED {
                     info.transfer(&mut source, &mut destination)?;
                     continue;
                 }
                 let sequence = packets.reserve(peak);
                 let frame = read_frame(&mut source, info)?;
                 scope.spawn_fifo(move |_| {
-                    let result = std::panic::catch_unwind(|| info.decode_owned(frame));
-                    match result {
-                        Ok(decoded) => {
-                            let _ = sender.send((sequence, decoded));
-                        }
-                        Err(panic) => {
-                            // Wake the reader even if it is waiting for this last worker.
-                            let _ = sender
-                                .send((sequence, Err(io::Error::other("packet worker panicked"))));
-                            std::panic::resume_unwind(panic);
-                        }
-                    }
+                    run_worker(sender, sequence, || info.decode_owned::<false>(frame))
                 });
                 packets.collect(&finished, &mut destination, false)?;
             }
@@ -693,6 +800,52 @@ mod tests {
         let error = packets.collect(&rx, &mut out, true).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert_eq!(out, b"A");
+    }
+
+    #[test]
+    fn all_eight_slot_completion_orders_write_only_the_ready_prefix() {
+        // Four workers can queue eight jobs. Test the actual completion path
+        // without depending on thread sleeps to produce a particular order.
+        fn permute(order: &mut [usize; 8], at: usize) {
+            if at < order.len() {
+                for i in at..order.len() {
+                    order.swap(at, i);
+                    permute(order, at + 1);
+                    order.swap(at, i);
+                }
+                return;
+            }
+            let (tx, rx) = mpsc::channel();
+            let mut queue = OrderedPackets::new(8).unwrap();
+            let mut out = Vec::new();
+            let mut done = [false; 8];
+            for i in 0..8 {
+                assert_eq!(queue.reserve(i + 2), i);
+            }
+            for &id in order.iter() {
+                tx.send((id, Ok(Buffer::Heap(vec![id as u8])))).unwrap();
+                queue.collect(&rx, &mut out, true).unwrap();
+                done[id] = true;
+                let prefix = done.iter().take_while(|&&ready| ready).count();
+                assert_eq!(out, &b"\x00\x01\x02\x03\x04\x05\x06\x07"[..prefix]);
+                let held = (prefix..8).map(|i| if done[i] { 1 } else { i + 2 });
+                assert_eq!(queue.held, held.sum::<usize>());
+                assert_eq!(queue.pending.len(), 8 - prefix);
+            }
+        }
+        permute(&mut [0, 1, 2, 3, 4, 5, 6, 7], 0);
+    }
+
+    #[test]
+    fn panicking_worker_wakes_receiver_before_unwinding() {
+        let (tx, rx) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| super::run_worker(&tx, 7, || panic!("test worker")));
+            let (id, result) = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+            assert_eq!(id, 7);
+            assert_eq!(result.err().unwrap().kind(), io::ErrorKind::Other);
+            assert!(worker.join().is_err());
+        });
     }
 
     #[cfg(target_pointer_width = "64")]

@@ -1,4 +1,4 @@
-//! O2's deterministic LZ77 predictor. The encoder compares every guess with
+//! Deterministic LZ77 prediction for structured entries. The encoder compares every guess with
 //! the original token. A miss can always be represented literally, including
 //! references into a previous independently scheduled piece.
 use super::{
@@ -8,6 +8,8 @@ use super::{
 use crate::bytes::{invalid, var, Cursor, Result};
 use crate::structured::{finish, lanes, put_lanes};
 use std::{io, ops::Range};
+
+mod stone;
 
 // Upper bits of the internal block descriptor. The low three bits are the
 // original DEFLATE BFINAL/BTYPE. These flags never enter the output stream.
@@ -85,16 +87,27 @@ pub(crate) struct Piece {
     pub range: Range<usize>,
     pub plain: Range<usize>,
     pub corrections: Vec<u8>,
+    pub context: Vec<u8>,
 }
 
 /// Server only. The callbacks below are specialized out of the O1 parser.
-pub(crate) fn expand(raw: &[u8], expected: u64, target: usize) -> Result<(Vec<u8>, Vec<Piece>)> {
+pub(crate) fn expand<const DUAL: bool>(
+    raw: &[u8],
+    expected: u64,
+    target: usize,
+) -> Result<(Vec<u8>, Vec<Piece>)> {
     let mut trace = Trace::default();
     let parts = parse::<true>(raw, expected, target, &mut trace)?;
     let mut pieces = Vec::with_capacity(parts.len());
     for (f, (plain, decisions)) in parts.into_iter().zip(trace.pieces) {
         let corrections = encode(&trace.plain[plain.clone()], &decisions, &f)?;
+        let context = if DUAL {
+            stone::encode(&trace.plain[plain.clone()], &decisions, &f)?
+        } else {
+            Vec::new()
+        };
         pieces.push(Piece {
+            context,
             range: f.range,
             plain,
             corrections,
@@ -106,22 +119,26 @@ pub(crate) fn expand(raw: &[u8], expected: u64, target: usize) -> Result<(Vec<u8
 // Build links in batches. Each position records the previous head *before*
 // its own insertion. Queries see the same history as an online matcher even
 // though the heads may already describe the next few KiB of plaintext.
-struct Predictor<'a> {
+type Predictor<'a> = MatchIndex<'a, INDEX_WORDS>;
+struct MatchIndex<'a, const N: usize> {
     src: &'a [u8],
-    index: Box<[u16; INDEX_WORDS]>,
+    index: Box<[u16; N]>,
     inserted: usize,
-    // Exclusive end of positions with all suffix and lazy links available.
+    // Exclusive end of positions with suffix and context links available.
     ready: usize,
     base: usize,
 }
 
-impl<'a> Predictor<'a> {
+impl<'a, const N: usize> MatchIndex<'a, N> {
+    const HEADS: usize = N - NEAR_RING - CHAIN_RING;
+    const H3: usize = Self::HEADS - 2 * WINDOW;
+
     fn new(src: &'a [u8]) -> Result<Self> {
         let mut index = Vec::new();
         index
-            .try_reserve_exact(INDEX_WORDS)
+            .try_reserve_exact(N)
             .map_err(|_| io::ErrorKind::OutOfMemory)?;
-        index.resize(INDEX_WORDS, 0);
+        index.resize(N, 0);
         Ok(Self {
             src,
             index: index
@@ -157,11 +174,11 @@ impl<'a> Predictor<'a> {
 
     #[inline]
     fn three(word: u32) -> usize {
-        (word.wrapping_mul(0x35a7_bd00) >> 17) as usize
+        (word.wrapping_mul(0x35a7_bd00) >> (32 - Self::H3.ilog2())) as usize
     }
     #[inline]
     fn four(word: u32) -> usize {
-        WINDOW + (word.wrapping_mul(0x9e37_79b1) >> 16) as usize
+        Self::H3 + (word.wrapping_mul(0x9e37_79b1) >> 16) as usize
     }
 
     #[inline(always)]
@@ -169,34 +186,47 @@ impl<'a> Predictor<'a> {
         let three = Self::three(word);
         let four = Self::four(word);
         let current = (i + 1 - self.base) as u16;
-        self.index[HEADS + (i & (NEAR_RING - 1))] = current - self.index[three];
-        self.index[HEADS + NEAR_RING + (i & (CHAIN_RING - 1))] = current - self.index[four];
+        let near = self.index[three];
+        let delta = current - near;
+        self.index[Self::HEADS + (i & (NEAR_RING - 1))] =
+            if N == INDEX_WORDS || (near > 0 && delta <= WINDOW as u16) {
+                delta
+            } else {
+                0
+            };
+        self.index[Self::HEADS + NEAR_RING + (i & (CHAIN_RING - 1))] = current - self.index[four];
         self.index[three] = current;
         self.index[four] = current;
     }
 
-    // Four adjacent words span seven bytes. Compute their hashes together
+    // Compute adjacent hashes together
     // but publish the heads in order, including collisions within the group.
-    fn insert_groups(&mut self, start: usize, n: usize) {
+    fn insert_groups<const LANES: usize, const BYTES: usize>(&mut self, start: usize, n: usize) {
         // A batch starts on a BATCH boundary, so neither ring wraps here.
-        let (heads, rings) = self.index.split_at_mut(HEADS);
-        let (short, long) = heads.split_at_mut(WINDOW);
+        let (heads, rings) = self.index.split_at_mut(Self::HEADS);
+        let (short, long) = heads.split_at_mut(Self::H3);
         let (near, chain) = rings.split_at_mut(NEAR_RING);
         let i = start & (NEAR_RING - 1);
         let j = start & (CHAIN_RING - 1);
-        let groups = near[i..i + n].as_chunks_mut::<4>().0;
-        let links = chain[j..j + n].as_chunks_mut::<4>().0;
-        let words = self.src[start..start + n + 3].windows(7).step_by(4);
+        let groups = near[i..i + n].as_chunks_mut::<LANES>().0;
+        let links = chain[j..j + n].as_chunks_mut::<LANES>().0;
+        let words = self.src[start..start + n + 3].windows(BYTES).step_by(LANES);
         for (group, ((a, b), bytes)) in groups.iter_mut().zip(links).zip(words).enumerate() {
-            let block: &[u8; 7] = bytes.try_into().unwrap();
-            let keys: [u32; 4] =
+            let block: &[u8; BYTES] = bytes.try_into().unwrap();
+            let keys: [u32; LANES] =
                 std::array::from_fn(|k| u32::from_le_bytes(block[k..k + 4].try_into().unwrap()));
             let h3 = keys.map(Self::three);
             let h4 = keys.map(Self::four);
-            for k in 0..4 {
-                let current = (start - self.base + 4 * group + k + 1) as u16;
-                a[k] = current - std::mem::replace(&mut short[h3[k]], current);
-                b[k] = current - std::mem::replace(&mut long[h4[k] - WINDOW], current);
+            for k in 0..LANES {
+                let current = (start - self.base + LANES * group + k + 1) as u16;
+                let near = std::mem::replace(&mut short[h3[k]], current);
+                let delta = current - near;
+                a[k] = if N == INDEX_WORDS || ((near > 0) & (delta <= WINDOW as u16)) {
+                    delta
+                } else {
+                    0
+                };
+                b[k] = current - std::mem::replace(&mut long[h4[k] - Self::H3], current);
             }
         }
     }
@@ -219,14 +249,19 @@ impl<'a> Predictor<'a> {
                 // start. Retain its full window. Distances need no rebasing.
                 let base = start - (WINDOW + LOOKAHEAD);
                 let delta = (base - self.base) as u16;
-                for head in &mut self.index[..HEADS] {
+                for head in &mut self.index[..Self::HEADS] {
                     *head = head.saturating_sub(delta);
                 }
                 self.base = base;
             }
-            let full = (end - start).min((self.src.len() - start).saturating_sub(3)) & !3;
+            let lanes = if N == INDEX_WORDS { 4 } else { 8 };
+            let full = (end - start).min((self.src.len() - start).saturating_sub(3)) & !(lanes - 1);
             if full != 0 {
-                self.insert_groups(start, full);
+                if N == INDEX_WORDS {
+                    self.insert_groups::<4, 7>(start, full);
+                } else {
+                    self.insert_groups::<8, 11>(start, full);
+                }
             }
             for i in start + full..end {
                 self.insert(i, self.word(i));
@@ -244,13 +279,13 @@ impl<'a> Predictor<'a> {
     // at or below the search cutoff. The chain only goes backwards.
     #[inline(always)]
     fn previous(&self, at: usize) -> usize {
-        at + 1 - usize::from(self.index[HEADS + NEAR_RING + (at & (CHAIN_RING - 1))])
+        at + 1 - usize::from(self.index[Self::HEADS + NEAR_RING + (at & (CHAIN_RING - 1))])
     }
 
     #[inline(always)]
     fn last_three(&self, pos: usize) -> usize {
-        let d = usize::from(self.index[HEADS + (pos & (NEAR_RING - 1))]);
-        if d > pos.min(WINDOW) {
+        let d = usize::from(self.index[Self::HEADS + (pos & (NEAR_RING - 1))]);
+        if N == INDEX_WORDS && d > pos.min(WINDOW) {
             0
         } else {
             d
@@ -270,6 +305,14 @@ impl<'a> Predictor<'a> {
         let cap = (self.src.len() - pos).min(258);
         let a = &self.src[pos..pos + cap];
         let b = &self.src[pos - d..pos - d + cap];
+        if N != INDEX_WORDS && n + 8 <= cap {
+            let x = u64::from_le_bytes(a[n..n + 8].try_into().unwrap());
+            let y = u64::from_le_bytes(b[n..n + 8].try_into().unwrap());
+            if x != y {
+                return n + (x ^ y).trailing_zeros() as usize / 8;
+            }
+            n += 8;
+        }
         while n + 8 <= cap {
             let x = u64::from_le_bytes(a[n..n + 8].try_into().unwrap());
             let y = u64::from_le_bytes(b[n..n + 8].try_into().unwrap());
@@ -353,15 +396,22 @@ impl<'a> Predictor<'a> {
             // beyond best. This word is in bounds because best.len < cap.
             let offset = best.len as usize - 3;
             let suffix = self.full_word(pos + offset);
-            // Observe the suffix bucket as it was at pos. If both hashes
-            // coincide, this bucket still contains the best match, hence
-            // tail is newer than its predecessor and cannot win the test.
+            // The original profile scores absolute hash positions and
+            // skips links newer than pos. The wider index scores the start
+            // of the aligned match. The tie rule is part of the bitstream.
             let mut tail = self.previous(pos + offset);
-            while tail > pos {
-                tail = self.previous(tail - 1);
+            let use_suffix = if N == INDEX_WORDS {
+                while tail > pos {
+                    tail = self.previous(tail - 1);
+                }
+                tail < link
+            } else {
+                tail < link + offset
+            };
+            let shift = if use_suffix { offset } else { 0 };
+            if use_suffix {
+                link = tail;
             }
-            let shift = if tail < link { offset } else { 0 };
-            link = link.min(tail);
             loop {
                 if link <= oldest + shift || depth == 0 {
                     return best;
@@ -531,6 +581,7 @@ struct Decisions<'a> {
     lengths: Cursor<'a>,
     alt: Cursor<'a>,
     hits: u32,
+    state: u64,
     continuation: bool,
 }
 
@@ -617,19 +668,18 @@ impl Decisions<'_> {
     #[inline(never)]
     fn write_matches(
         &mut self,
-        pr: &mut Predictor<'_>,
+        plain: &[u8],
         mut pos: usize,
         mut matches: u32,
-        trees: &Trees,
-        lengths: Option<&LengthTable>,
+        (trees, lengths): (&Trees, Option<&LengthTable>),
         w: &mut Writer<'_>,
+        mut next: impl FnMut(&mut Self, usize) -> Result<Token>,
     ) -> Result<usize> {
-        let plain = pr.src;
         while matches > 0 {
             if pos >= plain.len() {
                 return Err(invalid("missing predicted match"));
             }
-            let t = self.next(pr, pos)?;
+            let t = next(self, pos)?;
             if t.dist == 0 {
                 trees.ll.write(w, usize::from(plain[pos]))?;
                 pos += 1;
@@ -650,12 +700,13 @@ impl Decisions<'_> {
     }
 }
 
-pub(crate) fn replay(body: &[u8], plain: &[u8], out: &mut [u8]) -> Result<()> {
+pub(crate) fn replay<const DUAL: bool>(body: &[u8], plain: &[u8], out: &mut [u8]) -> Result<()> {
     let mut body = Cursor(body);
     let prefix = body.byte()?;
-    let continuation = body.byte()?;
+    let flags = body.byte()?;
+    let continuation = flags & 1;
     let blocks = body.var()?;
-    if prefix == 0 || continuation > 1 || blocks == 0 || (continuation == 0 && prefix != 1) {
+    if prefix == 0 || blocks == 0 || (continuation == 0 && prefix != 1) {
         return Err(invalid("invalid prediction fragment"));
     }
     let [mut headers, ctrl, extra, distances, lengths, alt] = lanes(&mut body)?;
@@ -667,19 +718,39 @@ pub(crate) fn replay(body: &[u8], plain: &[u8], out: &mut [u8]) -> Result<()> {
         lengths,
         alt,
         hits: 0,
+        state: 0,
         continuation: continuation != 0,
     };
-    if corrections.control()? != 0 {
-        return Err(invalid("missing initial prediction run"));
+    // Dispatch at block boundaries. Each token loop is monomorphized.
+    enum Engine<'a> {
+        Runs(Predictor<'a>),
+        Context(stone::Predictor<'a>, stone::Scratch),
     }
-    let mut pr = Predictor::new(plain)?;
+    let mut engine = match flags & !1 {
+        0 => {
+            if corrections.control()? != 0 {
+                return Err(invalid("missing initial prediction run"));
+            }
+            Engine::Runs(Predictor::new(plain)?)
+        }
+        stone::TAG if DUAL => {
+            corrections.init_state()?;
+            Engine::Context(stone::Predictor::new(plain)?, stone::Scratch::new()?)
+        }
+        _ => return Err(invalid("unknown prediction profile")),
+    };
     let mut w = Writer::new(out);
     let n = 7 - prefix.leading_zeros() as u8;
     w.put(u32::from(prefix ^ (1 << n)), n)?;
     let mut pos = 0;
     let mut final_block = false;
     for block in 0..blocks {
-        let tag = headers.byte()?;
+        let full = headers.byte()?;
+        let recovery = if DUAL { full & stone::RECOVERY } else { 0 };
+        let tag = full & !recovery;
+        if recovery != 0 && !matches!(tag, 4 | 5) {
+            return Err(invalid("invalid recovered tree flags"));
+        }
         let op = tag & 7;
         let resume = tag & RESUME != 0;
         let more = tag & MORE != 0;
@@ -714,6 +785,21 @@ pub(crate) fn replay(body: &[u8], plain: &[u8], out: &mut [u8]) -> Result<()> {
             }
             continue;
         }
+        if recovery != 0 {
+            let Engine::Context(pr, scratch) = &mut engine else {
+                return Err(invalid("unexpected recovered tree"));
+            };
+            let sizes = (headers.var()? as usize, headers.var()? as usize);
+            pos = match recovery {
+                stone::DENSE => corrections.recovered_tree(pr, pos, sizes, &mut w, scratch)?,
+                stone::SPARSE => corrections.long_tree(pr, pos, sizes, &mut w, scratch)?,
+                _ => return Err(invalid("conflicting recovery modes")),
+            };
+            if final_block {
+                w.pad(headers.byte()?)?;
+            }
+            continue;
+        }
         let dynamic;
         let trees = if op >> 1 == 1 {
             fixed()
@@ -732,7 +818,24 @@ pub(crate) fn replay(body: &[u8], plain: &[u8], out: &mut [u8]) -> Result<()> {
         if matches != 0 {
             let mut storage = None;
             let lengths = block_lengths(&trees.ll, op >> 1 == 1, matches, &mut storage);
-            pos = corrections.write_matches(&mut pr, pos, matches, trees, lengths, &mut w)?;
+            pos = match &mut engine {
+                Engine::Runs(pr) => corrections.write_matches(
+                    plain,
+                    pos,
+                    matches,
+                    (trees, lengths),
+                    &mut w,
+                    |d, p| d.next(pr, p),
+                )?,
+                Engine::Context(pr, _) => corrections.write_matches(
+                    plain,
+                    pos,
+                    matches,
+                    (trees, lengths),
+                    &mut w,
+                    |d, p| d.context_next(pr, p),
+                )?,
+            };
         }
         if tail > plain.len() - pos {
             return Err(invalid("missing tail literals"));
@@ -748,6 +851,7 @@ pub(crate) fn replay(body: &[u8], plain: &[u8], out: &mut [u8]) -> Result<()> {
     }
     if pos != plain.len()
         || corrections.hits != 0
+        || (matches!(engine, Engine::Context(..)) && corrections.state != stone::INITIAL)
         || [
             headers,
             corrections.ctrl,
@@ -901,7 +1005,7 @@ mod tests {
     }
 
     fn round_trip(raw: &[u8], n: usize, target: usize) -> Vec<u8> {
-        let (plain, parts) = expand(raw, n as u64, target).unwrap();
+        let (plain, parts) = expand::<true>(raw, n as u64, target).unwrap();
         let mut orig = vec![0; raw.len()];
         let mut end = 0;
         let mut text_end = 0;
@@ -914,7 +1018,12 @@ mod tests {
         assert_eq!((end, text_end), (raw.len(), n));
         // No worker can rely on another frame having run.
         for p in parts.into_iter().rev() {
-            replay(&p.corrections, &plain[p.plain], &mut orig[p.range]).unwrap();
+            for guide in [&p.corrections, &p.context] {
+                let dst = &mut orig[p.range.clone()];
+                dst.fill(0xaa);
+                replay::<true>(guide, &plain[p.plain.clone()], dst).unwrap();
+                assert_eq!(&*dst, &raw[p.range.clone()]);
+            }
         }
         assert_eq!(orig, raw);
         plain

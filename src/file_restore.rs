@@ -201,14 +201,47 @@ impl Codec {
         let inline = self.pool.current_thread_index().is_some();
         self.pool.in_place_scope(|scope| -> Result<()> {
             let mut offset = 0;
-            while offset < size {
-                let info = packet::Info::read(&mut cursor, size - offset)?;
+            let mut headers = packet::Headers::new(size);
+            while let Some(info) = headers.next(&mut cursor)? {
                 let src = cursor.pos;
                 let end = src
                     .checked_add(info.compressed as u64)
                     .filter(|&end| end <= input.len())
                     .ok_or_else(|| invalid("truncated packet frame"))?;
                 let budget = policy.for_mode(info.mode);
+                if info.mode == packet::GROUPED
+                    || (info.mode == packet::STREAMED && self.threads() > 1 && !inline)
+                {
+                    // A preceding job may still be writing. Charge the shared
+                    // decoder once and each independent record as it arrives.
+                    packet::records::with_records(
+                        info,
+                        &mut cursor,
+                        budget,
+                        |cost| window.reserve(cost, budget),
+                        |records| {
+                            while let Some(record) = records.next()? {
+                                let reservation = window.reserve(record.memory(), budget)?;
+                                let job = records.load(record)?;
+                                let pos = base + offset as u64;
+                                let restore = move || {
+                                    job.write(&mut At {
+                                        file: destination,
+                                        pos,
+                                    })
+                                };
+                                if inline || self.threads() == 1 {
+                                    restore()?;
+                                } else {
+                                    scope.spawn(move |_| reservation.run(restore));
+                                }
+                                offset += record.output;
+                            }
+                            Ok(())
+                        },
+                    )?;
+                    continue;
+                }
                 let mut cost = info.memory();
                 if cost > budget {
                     return Err(invalid("packet exceeds streaming buffer budget"));
