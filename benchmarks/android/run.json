@@ -1,0 +1,87 @@
+{
+  "sdk_version": "0.10.0",
+  "size_apps": 100,
+  "timing_apps": [
+    14,
+    16,
+    10,
+    1,
+    6,
+    23,
+    25,
+    34,
+    89,
+    83,
+    15,
+    7,
+    12,
+    20,
+    24,
+    22,
+    41,
+    93,
+    74,
+    84
+  ],
+  "devices": {
+    "redmi": {
+      "name": "REDMI K80 Ultra",
+      "model": "25060RK16C",
+      "android": "17",
+      "soc": "MT6991"
+    },
+    "vivo": {
+      "name": "vivo S15 Pro",
+      "model": "V2207A",
+      "android": "14",
+      "soc": "天玑 8100"
+    },
+    "oneplus": {
+      "name": "一加 6T",
+      "model": "ONEPLUS A6010",
+      "android": "10",
+      "soc": "骁龙 845"
+    }
+  },
+  "cache": "warm",
+  "page_bytes": 4096,
+  "rounds": 6,
+  "threads": 4,
+  "auto_budget_mib": {
+    "o1": 40,
+    "o2": 100,
+    "o3": 133
+  },
+  "zstd": "1.5.7",
+  "zstd_jni": "1.5.7-12",
+  "zstd_level": 19,
+  "pack": {
+    "o1": {
+      "level": 19
+    },
+    "o2": {
+      "level": 19
+    },
+    "o3": {
+      "level": 22,
+      "frame_mib": 128
+    }
+  },
+  "runner": "app_process64",
+  "abi": "arm64-v8a",
+  "storepack_aar_sha256": "9d36acdd2d86066b02f394f2c3582d726e905a5e073fa7e49abe19d28543e11f",
+  "zstd_aar_sha256": "d941f350817e48af4cc72f9f473a3ce400727e3e93c8d85a3f623d2907d99bf2",
+  "benchmark_java_sha256": "7b5b32ef264c2c9532131274fd3e465b33fb3902fcb4721dca320ae4059e5296",
+  "driver_java_sha256": "256cc049cded52764a32a145701861f1a857613337f18f20397d5650dbc00755",
+  "device_files_sha256": {
+    "bench.jar": "e81e6d82f127925374ebc6b4ab073c36c471b858dc2e35d577da195aa259daa2",
+    "compare": "df38bdb02bac4d55f7f354ac74428313e98674bc1ecc464873ffdf935d2397a2",
+    "libstorepack_jni.so": "d2197bb81cacfa3ede677e30b9fdc70023d14e14325452c0ff767152e7a4262a",
+    "libtrialclock.so": "882ed9472a3b10b22ae13f9d12300dc88c13de2d0d1c63d693572a25608b149a",
+    "libzstd-jni-1.5.7-12.so": "62882cee334f92a3c849c5e853ad7b9b7ba83da0a9355a6382ed3fdd0367b376",
+    "round.sh": "9454cefa6e1977311da9911568237cc0856b47b034794365ab7247061d9955ef",
+    "sync-inputs": "1a6e184371e2ff49f0f16365111a8710d9c2198fc9fbe2f5e0017e321f82291f"
+  },
+  "cases_sha256": "05c872d0ab207c6421e937a2ef512c1c32d062ab1b78420698fb2f8eede94c0e",
+  "trials_sha256": "f0e9c0ae42af25a4aa78af4be2ea012519230ab60f94dc1479f8af0168b02bfa"
+}

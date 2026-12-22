@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">StorePack Demo</string>
+    <style name="Theme.StorePack" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#006E63</item>
+        <item name="android:windowBackground">#F4F7F7</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">#F4F7F7</item>
+        <item name="android:navigationBarColor">#102D32</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

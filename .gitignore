@@ -1,0 +1,10 @@
+/target/
+/dist/
+/.DS_Store
+**/__pycache__/
+/samples/
+*.apk
+*.apks
+*.apkr
+*.zst
+*.pftrace
