@@ -10,7 +10,7 @@ StorePack APK 面向 Android 应用商店的全量分发。服务端压缩已签
 
 与直接 Zstd 19 相比，原签名包总下载量在 O1、O2、O3 下分别减少 **8.55%**、**17.74%**、**22.48%**。在 DEX/SO 免压缩模拟包上，O3 比直接 Zstd 19 少传 **15.79%**，比 O2 少传 **3.91%**。
 
-[逐应用包体](https://github.com/zzjzzj1/storepack-apk/tree/v0.10.0/benchmarks/android/sizes.md) · [20 款应用在三台 Android 真机上的热读耗时](https://github.com/zzjzzj1/storepack-apk/tree/v0.10.0/benchmarks/android)
+[逐应用包体](https://github.com/zzjzzj1/storepack-apk/tree/v0.10.0/benchmarks/android/sizes.md) · [100 款应用在三台 Android 真机上的热读耗时](https://github.com/zzjzzj1/storepack-apk/tree/main/benchmarks/android)
 
 ## 下载
 

@@ -275,7 +275,7 @@ def headline(cfg, cases, ids, normalized):
         "详见[下载大小和真机还原耗时](#真机基准)。", "",
         f"> **DEX 和 SO 均以 ZIP STORED 保存时，推荐 O3。** 在 {len(ids)} 款免压缩模拟包上，"
         f"O3 的总下载量比直接 Zstd 19 少 **{zstd_saving:.2f}%**，比 O2 少 **{o2_saving:.2f}%**。", ">",
-        f"> 其中 {len(cfg['timing_apps'])} 款在 {len(rows)} 台手机上做了热读测试。"
+        f"> 在 {len(rows)} 台手机上分别对 {len(cfg['timing_apps'])} 款免压缩模拟包进行热读测试。"
         f"{timing}[查看文件和流式还原耗时](benchmarks/android/)"
     ])
 
@@ -338,7 +338,8 @@ def links(cfg, prefix=""):
 def timing_notes(cfg, normalized):
     n = len(cfg["timing_apps"])
     return [
-        f"{n} 款应用在每台设备上各测 6 轮。每轮交错执行 Zstd JNI、文件还原和流式还原。"
+        f"每台设备测试 {n} 款应用。原签名包测试 O1、O2、O3，免压缩模拟包测试 O2、O3。"
+        "每种组合测 6 轮，每轮交错执行 Zstd JNI、文件还原和流式还原。"
         "先取各应用的中位耗时，再按累计 APK 字节数折算为**每 100 MiB 的毫秒数**。"
         "各档的 Zstd JNI 数据来自各自的同组对照，差值为 StorePack 减去 Zstd JNI。", "",
         "#### 原签名包", "", timing_table(cfg, normalized, "original"), "",
@@ -368,13 +369,14 @@ def benchmark(cfg, cases, ids, normalized):
 
 def method_page(cfg, cases, ids, normalized, count):
     n = len(cfg["timing_apps"])
-    names = "、".join(cases[i, "original"]["name"] for i in cfg["timing_apps"])
+    sample = ("计时覆盖[包体表](sizes.md)中的全部应用。" if n == len(ids) else
+              "计时样本为" + "、".join(cases[i, "original"]["name"] for i in cfg["timing_apps"]) + "。")
     rows = [[d["name"], d["model"], d["soc"], d["android"]] for d in cfg["devices"].values()]
     return "\n".join([
         "# Android SDK 真机基准", "",
-        f"StorePack APK {cfg['sdk_version']} 在 **{len(ids)} 款应用**上测量下载大小，"
-        f"其中 **{n} 款**在三台 Android 手机上测量整包还原耗时。共 {count:,} 次有效还原，"
-        "每次输出均与对应输入逐字节一致。", "",
+        f"StorePack APK {cfg['sdk_version']} 的包体测试覆盖 **{len(ids)} 款应用**。"
+        f"{len(rows)} 台 Android 手机各测试 **{n} 款应用**，共完成 **{count:,} 次热读还原**，"
+        "全部通过逐字节比对。", "",
         "[逐应用包体](sizes.md) · " + links(cfg) + " · [测试配置](run.json)", "",
         "## 下载大小", "", size_table(cases, ids), "",
         "每款应用选用同一版本的一个 base APK，不包含额外的 split APK、网络协议开销、"
@@ -387,7 +389,7 @@ def method_page(cfg, cases, ids, normalized, count):
         "O3 使用级别 22，按约 128 MiB 的 APK 输出划分外层帧。"
         "记录 APKR 整包字节数，包含还原所需的元数据。", "",
         "## 真机热读", "", table(["设备", "型号", "处理器", "Android"], rows), "",
-        f"计时样本为{names}。", "",
+        sample, "",
         *timing_notes(cfg, normalized), "",
         "## 测试方法", "",
         "手机运行 [Android Demo 的还原代码](../../android/demo/src/main/java/io/github/zzjzzj1/storepack/demo/Benchmark.java)。"
@@ -457,7 +459,7 @@ def release_notes(cfg, cases, ids):
         f"在 DEX/SO 免压缩模拟包上，O3 比直接 Zstd 19 少传 **{saving(stored['o3'], stored['zstd']):.2f}%**，"
         f"比 O2 少传 **{saving(stored['o3'], stored['o2']):.2f}%**。", "",
         f"[逐应用包体]({ref}/benchmarks/android/sizes.md) · "
-        f"[{len(cfg['timing_apps'])} 款应用在三台 Android 真机上的热读耗时]({ref}/benchmarks/android)", "",
+        f"[{len(cfg['timing_apps'])} 款应用在三台 Android 真机上的热读耗时]({REPO}/tree/main/benchmarks/android)", "",
         "## 下载", "", "| 平台 | 文件 |", "| --- | --- |",
     ]
     for label, arch in (("Linux x86-64", "linux-x86_64"), ("Linux ARM64", "linux-arm64"),
