@@ -91,8 +91,8 @@ def verify_native(tools, so, abi):
     exports = output('llvm-nm', '-D', '--defined-only')
     if [line.split()[-1] for line in exports.splitlines() if line.strip()] != ['JNI_OnLoad']:
         raise RuntimeError('Unexpected JNI exports: ' + exports)
-    if re.search(r'\b(?:ZSTD|ZDICT|FSE|HUF|XXH)\w*', output('llvm-nm', '-D')):
-        raise RuntimeError('A Zstd symbol can bind to the host process')
+    if re.search(r'\b(?:ZSTD|ZDICT|FSE|HUF|XXH|Brotli|libsais)\w*', output('llvm-nm', '-D')):
+        raise RuntimeError('A native codec symbol can bind to the host process')
     dynamic = output('llvm-readelf', '-d')
     deps = set(re.findall(r'NEEDED.*?\[([^]]+)\]', dynamic))
     if not deps or deps - {'libc.so', 'libdl.so', 'libm.so', 'liblog.so'}:
@@ -101,7 +101,7 @@ def verify_native(tools, so, abi):
                 if line.strip().startswith('LOAD ')]
     if not segments or any(int(row[-1], 16) < 16384 for row in segments):
         raise RuntimeError('Native library is not 16 KiB aligned')
-    print(f'{abi}: JNI_OnLoad only, no Zstd imports, 16 KiB alignment,', ', '.join(sorted(deps)))
+    print(f'{abi}: JNI_OnLoad only, no host codec imports, 16 KiB alignment,', ', '.join(sorted(deps)))
 
 
 def archive(files):

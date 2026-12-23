@@ -21,6 +21,43 @@ class BudgetTests(unittest.TestCase):
                 self.skipTest("record parsing needs Python 3.14 or zstandard")
             return ZstdCompressor(write_checksum=True).compress
 
+    def test_o4_reserves_a_single_index_and_whole_slots(self):
+        compress = self.compressor()
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            path, index = folder / 'full.apkr', folder / 'index.apkr'
+
+            def archive(offsets, records=4, cost=25*MIB, suffix=b''):
+                table = struct.pack('<II4Q', 4, records, *offsets)
+                table += struct.pack('<6I', 1, 15, 2, cost, 0, 0) * 4
+                data = compress(table) + suffix
+                return struct.pack('<8sQBI', b'ZZJZZH01', 20, 73, len(data)) + data
+
+            for positions, flags in [([5, 10, 15, 20], 4 | (1 << 31)), ([10, 5, 15, 0], 4)]:
+                index.write_bytes(archive(positions, flags))
+                path.write_bytes(index.read_bytes() + bytes(8))
+                for source in [path, index]:
+                    row, = analyze(source, 4)
+                    self.assertEqual(row['api'], 'file')
+                    self.assertEqual(row['grouped_records'], 4)
+                    self.assertEqual(row['minimum_budget_mib'], 46)
+                    self.assertEqual(row['worker_budget_mib'], 178)
+                    self.assertEqual(row['queue_budget_mib'], 178)
+                    self.assertEqual(next(analyze(source, 1))['worker_budget_mib'], 46)
+                    self.assertEqual(next(analyze(source, 8))['max_parallel_frames'], 4)
+            path.write_bytes(archive([0, 5, 10, 15], cost=MIB) + bytes(8))
+            self.assertEqual(next(analyze(path, 2))['worker_budget_mib'], 90)
+            self.assertEqual(next(analyze(path, 2))['minimum_budget_mib'], 46)
+            good = archive([10, 5, 15, 0])
+            for bad in [good[:-1], good + b'x', good + bytes(9),
+                        archive([0, 1, 2, 2]) + bytes(8),
+                        archive([5, 10, 15, 21], 4 | (1 << 31)) + bytes(8),
+                        archive([0, 1, 2, 3], cost=25*MIB+1) + bytes(8),
+                        archive([0, 1, 2, 3], suffix=compress(b'extra')) + bytes(8)]:
+                path.write_bytes(bad)
+                with self.assertRaises(ValueError):
+                    read_archive(path)
+
     def test_grouped_decoder_and_record_reservations(self):
         records = tuple(Frame(2, n) for n in (7, 9, 12, 3))
         group = Frame(8, 33, records=records)

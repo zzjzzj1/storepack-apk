@@ -1,5 +1,6 @@
 //! Private entry points linked into libstorepack_jni. The C shim owns JNI
 //! references and the error buffer for one blocking call. No pointer escapes.
+mod o4;
 use super::{client_codec, CallbackReader, CallbackWriter, ReadFn, WriteFn};
 use crate::bytes::invalid;
 use std::{
@@ -69,33 +70,40 @@ unsafe extern "C" fn storepack_sdk_file(
     let src = Path::new(OsStr::from_bytes(unsafe { CStr::from_ptr(src) }.to_bytes()));
     let dst = Path::new(OsStr::from_bytes(unsafe { CStr::from_ptr(dst) }.to_bytes()));
     let restore = || {
-        if dst.try_exists()? {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "target APK already exists",
-            ));
-        }
-        let file = File::open(src)?;
-        if !file.metadata()?.is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "expected a regular APKR file",
-            ));
-        }
-        let dir = dst
-            .parent()
-            .ok_or_else(|| invalid("missing target directory"))?;
-        let temp = tempfile::NamedTempFile::new_in(dir)?;
-        let codec = client_codec(threads, native_limit(budget))?;
-        let n = codec.restore_file(&file, temp.as_file(), native_limit(limit))?;
-        // The existence check above is only a fast path. Also protect against
-        // another download publishing this name while decoding was in flight.
-        if let Err(e) = temp.persist_noclobber(dst) {
-            publish_with_reservation(e, dst)?;
-        }
-        Ok(n)
+        publish(dst, |out| {
+            let file = File::open(src)?;
+            if !file.metadata()?.is_file() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "expected a regular APKR file",
+                ));
+            }
+            client_codec(threads, native_limit(budget))?.restore_file(
+                &file,
+                out,
+                native_limit(limit),
+            )
+        })
     };
     unsafe { run(error, capacity, restore) }
+}
+
+fn publish(dst: &Path, restore: impl FnOnce(&File) -> io::Result<usize>) -> io::Result<usize> {
+    if dst.try_exists()? {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "target APK already exists",
+        ));
+    }
+    let dir = dst
+        .parent()
+        .ok_or_else(|| invalid("missing target directory"))?;
+    let temp = tempfile::NamedTempFile::new_in(dir)?;
+    let n = restore(temp.as_file())?;
+    if let Err(e) = temp.persist_noclobber(dst) {
+        publish_with_reservation(e, dst)?;
+    }
+    Ok(n)
 }
 
 // If Android does not support RENAME_NOREPLACE and rejects hard links,

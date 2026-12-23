@@ -14,6 +14,14 @@ extern int64_t storepack_sdk_stream(apk_replay_read_fn, apk_replay_write_fn, voi
 extern int64_t storepack_sdk_segment(const char *, const char *, apk_replay_read_fn, void *,
                                     uint64_t, uint64_t, uint32_t, uint64_t, char *, size_t);
 
+extern int64_t storepack_sdk_to_file(apk_replay_read_fn, void *, const char *, uint64_t,
+                                     uint32_t, uint64_t, char *, size_t);
+extern int64_t storepack_sdk_open_o4(const char *, const char *, uint64_t, uint32_t,
+                                     uint64_t, char *, size_t);
+extern int64_t storepack_sdk_groups(uint64_t, uint32_t, uint32_t, apk_replay_read_fn,
+                                    void *, char *, size_t);
+extern int64_t storepack_sdk_o4_action(uint64_t, uint32_t, uint32_t, char *, size_t);
+
 enum { CHUNK = 128 * 1024 };
 static jmethodID read_bytes;
 static jmethodID write_bytes;
@@ -125,6 +133,48 @@ static jlong restore_segment(JNIEnv *env, jclass cls, jobject in, jbyteArray sou
     return n;
 }
 
+static jlong restore_to_file(JNIEnv *env, jclass cls, jobject in, jbyteArray target,
+                              jlong limit, jint threads, jlong budget) {
+    (void)cls;
+    char dst[PATH_MAX], error[256];
+    if (!copy_path(env, target, dst)) return -1;
+    struct streams s = {env, in, NULL, NULL, NULL};
+    s.in_buffer = (*env)->NewByteArray(env, CHUNK);
+    if (!s.in_buffer) return -1;
+    int64_t n = storepack_sdk_to_file(read_chunk, &s, dst, limit, threads, budget, error, sizeof(error));
+    if (n < 0) fail(env, error);
+    return n;
+}
+
+static jlong open_o4(JNIEnv *env, jclass cls, jbyteArray index, jbyteArray work,
+                     jlong limit, jint threads, jlong budget) {
+    (void)cls;
+    char src[PATH_MAX], dst[PATH_MAX], error[256];
+    if (!copy_path(env, index, src) || !copy_path(env, work, dst)) return -1;
+    int64_t id = storepack_sdk_open_o4(src, dst, limit, threads, budget, error, sizeof(error));
+    if (id < 0) fail(env, error);
+    return id;
+}
+
+static jlong restore_groups(JNIEnv *env, jclass cls, jlong id, jint first, jint count, jobject in) {
+    (void)cls;
+    struct streams s = {env, in, NULL, NULL, NULL};
+    s.in_buffer = (*env)->NewByteArray(env, CHUNK);
+    if (!s.in_buffer) return -1;
+    char error[256];
+    int64_t n = storepack_sdk_groups(id, first, count, read_chunk, &s, error, sizeof(error));
+    if (n < 0) fail(env, error);
+    return n;
+}
+
+static jlong o4_action(JNIEnv *env, jclass cls, jlong id, jint action, jint group) {
+    (void)cls;
+    char error[256];
+    int64_t n = storepack_sdk_o4_action(id, action, group, error, sizeof(error));
+    if (n < 0) fail(env, error);
+    return n;
+}
+
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
     (void)reserved;
     JNIEnv *env;
@@ -141,6 +191,10 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
     if (!bridge) return JNI_ERR;
     static const JNINativeMethod methods[] = {
         {"restoreFile", "([B[BJIJ)J", (void *)restore_file},
+        {"restoreToFile", "(Ljava/io/InputStream;[BJIJ)J", (void *)restore_to_file},
+        {"openO4", "([B[BJIJ)J", (void *)open_o4},
+        {"restoreGroups", "(JIILjava/io/InputStream;)J", (void *)restore_groups},
+        {"o4Action", "(JII)J", (void *)o4_action},
         {"restore", "(Ljava/io/InputStream;Ljava/io/OutputStream;JIJ)J", (void *)restore_stream},
         {"restoreSegment", "(Ljava/io/InputStream;[B[BJJIJ)J", (void *)restore_segment},
     };

@@ -12,6 +12,9 @@ fn deflate(bytes: &[u8], level: u32) -> Vec<u8> {
 mod o2;
 #[path = "roundtrip/o3.rs"]
 mod o3;
+#[cfg(unix)]
+#[path = "roundtrip/o4.rs"]
+mod o4;
 #[path = "roundtrip/split.rs"]
 mod split;
 

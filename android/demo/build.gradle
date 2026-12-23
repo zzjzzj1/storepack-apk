@@ -3,6 +3,8 @@ plugins {
 }
 
 def sdkVersion = file('libs/storepack.version').text.trim()
+// The preview can upgrade the stable demo and later be upgraded to the final build.
+def stableCode = sdkVersion.split('-')[0].tokenize('.').inject(0) { code, part -> code * 1000 + part.toInteger() }
 def zstdVersion = '1.5.7-12'
 android {
     namespace 'io.github.zzjzzj1.storepack.demo'
@@ -12,7 +14,7 @@ android {
         applicationId 'io.github.zzjzzj1.storepack.demo'
         minSdk 24
         targetSdk 36
-        versionCode sdkVersion.tokenize('.').inject(0) { code, part -> code * 1000 + part.toInteger() }
+        versionCode (sdkVersion.contains('-') ? stableCode - 1 : stableCode)
         versionName sdkVersion
         ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
         buildConfigField 'String', 'ZSTD_VERSION', '"' + zstdVersion + '"'

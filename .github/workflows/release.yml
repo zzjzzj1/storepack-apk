@@ -2,7 +2,7 @@ name: Test and release
 
 on:
   push:
-    branches: [main]
+    branches: [main, preview/o4]
     tags: ['v*']
   pull_request:
 
@@ -18,10 +18,13 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Check the measured SDK against the pinned release tag.
+          fetch-depth: 0
       - run: cargo fmt --all -- --check
       - run: cargo test --release --locked --features android-sdk
       - run: python3 android/test.py
-      - name: Verify O1, O2, O3 and standalone split parts
+      - name: Verify O1 through O4, standalone splits and grouped downloads
         run: python3 scripts/smoke.py --binary target/release/storepack-apk
       - run: python3 scripts/test_apkr_budget.py
       - run: python3 benchmarks/android/report.py --check

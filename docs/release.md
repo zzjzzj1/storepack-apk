@@ -1,37 +1,29 @@
-StorePack APK 面向 Android 应用商店的全量分发。服务端压缩已签名的 APK，Android 客户端支持文件还原、顺序流式写入和分段还原。
+# StorePack APK 0.11.0-preview.1
 
-## 选择打包模式
+O4 预览支持完整文件还原、单路响应流和多组并发下载。还原需要可定位的本地文件。需要顺序输出到安装会话时，请选择 O1～O3。
 
-- **O1** 保留 DEFLATE 的 LZ77 匹配决策，适合保留现有下载链路的商店。
-- **[O2](https://github.com/zzjzzj1/storepack-apk/tree/v0.10.0/docs/o2.md)** 利用 [DEX 和 ARM64 SO 的文件结构](https://github.com/zzjzzj1/storepack-apk/tree/v0.10.0/docs/structured-transforms.md) 压缩代码条目。需要更细的分片、较低的分包预算或更短的本地还原时间时，可优先评估 O2。
-- **[O3](https://github.com/zzjzzj1/storepack-apk/tree/v0.10.0/docs/o3.md)** 适合优先减少下载量的商店。**DEX 和 SO 均以 ZIP STORED 保存时，推荐 O3。** 相邻记录共享 Zstd 窗口，客户端无需重建这些条目的 DEFLATE 流。支持分片的下载器可边下载边还原。
+| 分发方式 | 原签名包 | 较 Zstd 19 节省 | 免压缩模拟包 | 较 Zstd 19 节省 |
+| --- | ---: | ---: | ---: | ---: |
+| 原始 APK | 15.80 GiB | — | 33.27 GiB | — |
+| 直接 Zstd 19 | 14.76 GiB | — | 12.95 GiB | — |
+| O1 | 13.49 GiB | 8.55% | 12.80 GiB | 1.15% |
+| O2 | 12.14 GiB | 17.74% | 11.35 GiB | 12.36% |
+| O3 | 11.44 GiB | 22.48% | 10.91 GiB | 15.79% |
+| O4 | 10.96 GiB | 25.71% | 10.36 GiB | 20.01% |
 
-## 100 款应用的下载量
+按两组各 100 款应用的总字节数计算。免压缩组仅用于模拟测试。[包体与校验](../benchmarks/android/sizes.md) · [算法原理](o4.md)
 
-与直接 Zstd 19 相比，原签名包总下载量在 O1、O2、O3 下分别减少 **8.55%**、**17.74%**、**22.48%**。在 DEX/SO 免压缩模拟包上，O3 比直接 Zstd 19 少传 **15.79%**，比 O2 少传 **3.91%**。
+## 试用
 
-[逐应用包体](https://github.com/zzjzzj1/storepack-apk/tree/v0.10.0/benchmarks/android/sizes.md) · [20 款应用在三台 Android 真机上的热读耗时](https://github.com/zzjzzj1/storepack-apk/tree/v0.10.0/benchmarks/android)
+使用预览分支的 [Android AAR](../android/demo/libs/storepack-android-0.11.0-preview.1.aar) 和 [Demo](../android/demo/)，服务端从同一分支构建。
 
-## 下载
-
-| 平台 | 文件 |
-| --- | --- |
-| Linux x86-64 | [storepack-apk-v0.10.0-linux-x86_64.tar.gz](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.10.0/storepack-apk-v0.10.0-linux-x86_64.tar.gz) |
-| Linux ARM64 | [storepack-apk-v0.10.0-linux-arm64.tar.gz](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.10.0/storepack-apk-v0.10.0-linux-arm64.tar.gz) |
-| macOS Apple 芯片和 Intel | [storepack-apk-v0.10.0-macos-universal.tar.gz](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.10.0/storepack-apk-v0.10.0-macos-universal.tar.gz) |
-| Android ARM64 命令行 | [storepack-apk-v0.10.0-android-arm64-v8a.tar.gz](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.10.0/storepack-apk-v0.10.0-android-arm64-v8a.tar.gz) |
-| Android SDK · armeabi-v7a、arm64-v8a | [storepack-android-0.10.0.aar](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.10.0/storepack-android-0.10.0.aar) |
-
-[全部文件校验值](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.10.0/SHA256SUMS) · [AAR 校验值](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.10.0/storepack-android-0.10.0.aar.sha256)
-
-AAR SHA-256 `9d36acdd2d86066b02f394f2c3582d726e905a5e073fa7e49abe19d28543e11f`
-
-## 快速验证
+AAR SHA-256 `78cf6a2bdcd0e07f1d3945cd84f69eab4180adacd115a8d6eb9a809531c38d67`
 
 ```sh
-./storepack-apk pack base.apk release-o3.apkr -O3
-./storepack-apk restore release-o3.apkr release-checked.apk
-cmp base.apk release-checked.apk
+cargo build --release --locked --bin storepack-apk
+./target/release/storepack-apk pack base.apk demo.apkr -O4
+./target/release/storepack-apk restore demo.apkr checked.apk
+cmp base.apk checked.apk
 ```
 
-[命令行用法](https://github.com/zzjzzj1/storepack-apk/tree/v0.10.0#快速开始) · [Android SDK 接入](https://github.com/zzjzzj1/storepack-apk/tree/v0.10.0/android) · [边下载边还原和断点续传](https://github.com/zzjzzj1/storepack-apk/tree/v0.10.0/android#断网后复用本地缓存)
+[Android 接入和断点恢复](../android/README.md#o4-分组下载与恢复) · [命令行参数](../README.md#快速开始)

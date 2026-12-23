@@ -1,6 +1,6 @@
 # Android SDK 真机基准
 
-StorePack APK 0.10.0 在 **100 款应用**上测量下载大小，其中 **20 款**在三台 Android 手机上测量整包还原耗时。共 5,400 次有效还原，每次输出均与对应输入逐字节一致。
+**100 款应用**各使用两份输入，比较直接 Zstd 19 与 O1～O4 的下载量。其中 **20 款**在三台 Android 手机上测量 O1～O3 的整包还原耗时。SDK 0.10.0 共 5,400 次有效还原，每次输出均与输入逐字节一致。O4 暂无真机耗时数据。
 
 [逐应用包体](sizes.md) · [REDMI K80 Ultra](redmi.md) · [vivo S15 Pro](vivo.md) · [一加 6T](oneplus.md) · [测试配置](run.json)
 
@@ -13,6 +13,7 @@ StorePack APK 0.10.0 在 **100 款应用**上测量下载大小，其中 **20 �
 | O1 | 13.49 GiB | 8.55% | 12.80 GiB | 1.15% |
 | O2 | 12.14 GiB | 17.74% | 11.35 GiB | 12.36% |
 | O3 | 11.44 GiB | 22.48% | 10.91 GiB | 15.79% |
+| O4 | 10.96 GiB | 25.71% | 10.36 GiB | 20.01% |
 
 每款应用选用同一版本的一个 base APK，不包含额外的 split APK、网络协议开销、分片清单或应用内下载的资源。节省率为 1 减去分发总字节数与直接 Zstd 总字节数之比。
 
@@ -20,6 +21,8 @@ StorePack APK 0.10.0 在 **100 款应用**上测量下载大小，其中 **20 �
 - **免压缩模拟包**由 [store_code.py](store_code.py) 展开采用 DEFLATE 的 DEX 和 SO，改为 ZIP STORED，保留其他条目的负载和顺序，更新 ZIP 头与目录偏移。模拟包未重新签名或对齐，只用于测量包体和还原性能，不能直接安装。
 
 基线直接用 Zstd 1.5.7 级别 19 压缩整个 APK。O1 和 O2 使用级别 19，O3 使用级别 22，按约 128 MiB 的 APK 输出划分外层帧。记录 APKR 整包字节数，包含还原所需的元数据。
+
+[O4](../../docs/o4.md) 使用 Brotli 1.2.1 质量 11，分组目标为 56 MiB 的变换后记录。服务端比较原序和重排两种布局的整包长度，保留更小的一份。按输入 APK 的 SHA-256 与对照组配对。两个输入组均逐字节还原验证。
 
 ## 真机热读
 
@@ -49,7 +52,7 @@ StorePack APK 0.10.0 在 **100 款应用**上测量下载大小，其中 **20 �
 
 #### DEX/SO 免压缩模拟包
 
-DEX 和 SO 均采用 ZIP STORED 时，优先推荐 O3。O2 和 O3 都省去了重建这些条目 DEFLATE 流的工作，O3 还可以跨条目压缩重复内容。仅 DEX 免压缩、SO 仍用 DEFLATE 时，建议用实际签名包单独测试。
+需要顺序输出且 DEX 和 SO 均免压缩时，优先推荐 O3。O2 和 O3 都省去了重建这些条目 DEFLATE 流的工作，O3 还可以跨条目压缩重复内容。仅 DEX 免压缩、SO 仍用 DEFLATE 时，建议用实际签名包单独测试。
 
 | 档位 | 设备 | Zstd JNI | 文件还原 | 文件差值 | 流式还原 | 流式差值 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -62,7 +65,7 @@ DEX 和 SO 均采用 ZIP STORED 时，优先推荐 O3。O2 和 O3 都省去了�
 
 ## 测试方法
 
-手机运行 [Android Demo 的还原代码](../../android/demo/src/main/java/io/github/zzjzzj1/storepack/demo/Benchmark.java)。[测试入口](BenchDriver.java) 通过 `app_process64` 为每次测量启动独立的 ART 进程。实测架构为 `arm64-v8a`，StorePack 使用随 Demo 提供的 AAR，基线使用 [zstd-jni](https://github.com/luben/zstd-jni) 1.5.7-12。
+手机运行 [SDK 0.10.0 Demo 的还原代码](https://github.com/zzjzzj1/storepack-apk/blob/v0.10.0/android/demo/src/main/java/io/github/zzjzzj1/storepack/demo/Benchmark.java)。[测试入口](BenchDriver.java) 通过 `app_process64` 为每次测量启动独立的 ART 进程。实测架构为 `arm64-v8a`，StorePack 使用该版本 Demo 随附的 AAR，基线使用 [zstd-jni](https://github.com/luben/zstd-jni) 1.5.7-12。
 
 | 还原路径 | 接口与参数 |
 | --- | --- |
@@ -86,22 +89,23 @@ DEX 和 SO 均采用 ZIP STORED 时，优先推荐 O3。O2 和 O3 都省去了�
 | 文件 | 内容 |
 | --- | --- |
 | [cases.csv](cases.csv) | 应用版本、两种输入和四种分发方式的字节数、摘要及校验状态 |
+| [o4.csv](o4.csv) · [o4.json](o4.json) | O4 包体、布局、逐字节校验状态、构建参数与预览 AAR 摘要 |
 | [trials.csv](trials.csv) | 每次实测的顺序、耗时和进程 CPU 时间（纳秒）、页驻留、温控与比对结果 |
 | [results.csv](results.csv) | 每款应用 6 次热读的中位耗时和进程 CPU 时间（毫秒） |
 | [per-100mib.csv](per-100mib.csv) | 每 100 MiB 的耗时、进程 CPU 时间及对应样本总字节数 |
 | [run.json](run.json) | 硬件、SDK、测试工具、输入清单和原始记录的摘要 |
 
-在仓库根目录执行以下命令可复算表格，并检查配对样本、6 种顺序、页驻留、输入输出长度、SDK 摘要和计时区间。复算无需手机或 APK。
+在仓库根目录执行以下命令可复算表格，并检查配对样本、6 种顺序、页驻留、输入输出长度、SDK 摘要和计时区间。复算无需手机或 APK。请保留实测 SDK 的 Git 标签。浅克隆可先执行 `git fetch origin tag v0.10.0`。
 
 ```sh
 python3 benchmarks/android/report.py --check
 ```
 
-若已持有对应版本的 APK，可按 `<目录>/<包名>/base.apk` 放置输入。以下命令从原签名包生成 O2 并核对记录的字节数与 SHA-256，然后分别从文件和管道还原。
+若已持有对应版本的 APK，可按 `<目录>/<包名>/base.apk` 放置输入。以下命令从原签名包生成 O4 并核对记录的字节数与 SHA-256，然后分别从文件和管道还原。
 
 ```sh
 cargo build --release --locked --bin storepack-apk
-python3 benchmarks/android/verify_apps.py ./samples --variant original --mode o2 --repack
+python3 benchmarks/android/verify_apps.py ./samples --variant original --mode o4 --repack
 ```
 
 对照设备端执行顺序可查看 [run-app.sh](run-app.sh) 和 [round.sh](round.sh)。输入准备、读页采样和逐字节比对见 [sync_inputs.c](sync_inputs.c)、[trialclock.c](trialclock.c) 和 [compare.c](compare.c)。

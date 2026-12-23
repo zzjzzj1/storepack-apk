@@ -1,0 +1,13 @@
+{
+  "version": "0.11.0-preview.1",
+  "o4_sha256": "a6d47092980da2152cac28450686b794be72e6ee305f6d93c60a61d0a0e7873f",
+  "aar_sha256": "78cf6a2bdcd0e07f1d3945cd84f69eab4180adacd115a8d6eb9a809531c38d67",
+  "pack": {
+    "quality": 11,
+    "group_mib": 56,
+    "reorder": "auto",
+    "threads": 5
+  },
+  "brotli": "1.2.1",
+  "size_apps": 100
+}

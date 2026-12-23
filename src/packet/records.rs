@@ -18,7 +18,27 @@ pub(crate) struct Records<'a> {
     budget: usize,
 }
 
-impl Records<'_> {
+impl<'a> Records<'a> {
+    /// The O4 caller has already validated the outer directory and owns the decoder.
+    pub(crate) fn grouped(
+        reader: &'a mut dyn Read,
+        plan: usize,
+        output: usize,
+        budget: usize,
+    ) -> Self {
+        Self {
+            reader,
+            plan,
+            output,
+            grouped: true,
+            budget,
+        }
+    }
+
+    pub(crate) fn complete(&self) -> bool {
+        self.plan == 0 && self.output == 0
+    }
+
     /// Validate the header, frame totals and single-record cost before
     /// reserving a slot or allocating the record body.
     pub fn next(&mut self) -> Result<Option<Info>> {
@@ -66,6 +86,10 @@ impl Job {
         } else {
             self.info.replay_owned::<false>(self.body)
         }
+    }
+
+    pub(crate) fn emit(self, use_bytes: impl FnOnce(&[u8]) -> Result<()>) -> Result<()> {
+        use_bytes(&self.replay()?)
     }
 
     pub fn write(self, dst: &mut impl Write) -> Result<()> {

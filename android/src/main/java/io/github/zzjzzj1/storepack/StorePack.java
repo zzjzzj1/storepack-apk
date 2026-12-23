@@ -22,7 +22,7 @@ public final class StorePack {
     private final long bufferBudgetBytes;
     private final long maxApkBytes;
 
-    /** Uses 4 workers, automatic packet budgeting (O1 40 MiB, O2 100 MiB, O3 133 MiB)
+    /** Uses 4 workers, automatic packet budgeting (O1 40 MiB, O2 100 MiB, O3 133 MiB, O4 178 MiB)
      * and a 4 GiB output limit (4 GiB minus one byte on ARMv7). */
     public StorePack() {
         this(new Builder());
@@ -49,7 +49,31 @@ public final class StorePack {
     }
 
     /**
-     * Reads exactly one APKR, through EOF, and writes APK bytes in order.
+     * Accepts a single download, including O4, and writes a new local APK.
+     * The stream is read on this thread and left open. The parent directory
+     * must exist. No target is published on failure.
+     */
+    public long restoreToFile(InputStream source, File target) throws IOException {
+        Objects.requireNonNull(source, "source");
+        return NativeBridge.restoreToFile(source, path(Objects.requireNonNull(target, "target")),
+                                          maxApkBytes, threads, bufferBudgetBytes);
+    }
+
+    /**
+     * Opens one O4 index and a private working file shared by its range requests.
+     * The working file may be new, empty, or an interrupted file of the exact
+     * APK length. The caller owns it exclusively and publishes it after finish().
+     * Use try-with-resources. The index can also be a complete local O4 archive.
+     */
+    public O4Session openFileRestore(File index, File workingApk) throws IOException {
+        return new O4Session(path(Objects.requireNonNull(index, "index")),
+                path(Objects.requireNonNull(workingApk, "workingApk")),
+                maxApkBytes, threads, bufferBudgetBytes);
+    }
+
+    /**
+     * Reads exactly one O1, O2 or O3 APKR through EOF and writes APK bytes in order.
+     * O4 requires positioned output. Use restoreToFile or restoreFile for O4.
      * Both streams are borrowed, invoked only on the calling thread and
      * never closed or flushed by the SDK. Discard all output on failure.
      *
@@ -141,7 +165,8 @@ public final class StorePack {
 
         /** Fixes the packet budget (minimum 25 MiB). Without this
          * setting, each restore starts at 40 MiB and uses 100 MiB from the
-         * first structured O2 frame or 133 MiB for O3. O3 requires room for the
+         * first structured O2 frame, 133 MiB for O3 or 178 MiB for O4.
+         * O3 requires room for the
          * Zstd window, decoder overhead and one record. An insufficient
          * budget results in IOException. This is not a process memory limit. */
         public Builder setBufferBudgetMiB(int mib) {

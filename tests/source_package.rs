@@ -14,6 +14,9 @@ fn source_archive_excludes_nested_build_outputs() {
         "README.md",
         "LICENSE",
         "THIRD-PARTY.md",
+        "docs/o4.md",
+        "src/o4/directory.rs",
+        "src/packet_encode/o4/order.rs",
         "docs/structured-transforms.md",
         "docs/deflate-replay.md",
     ];

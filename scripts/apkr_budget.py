@@ -21,6 +21,7 @@ STRUCTURED = 69
 PREDICTED = 70
 STREAMED = 71
 GROUPED = 72
+O4 = 73
 TABLE_BYTES = 512 << 10
 IO_BYTES = 2 * (128 << 10)
 
@@ -32,6 +33,7 @@ class Frame:
     stored: bool = False
     streamed: bool = False
     records: tuple = ()
+    o4_records: int = 0
 
     @property
     def grouped(self):
@@ -148,8 +150,85 @@ def inner_records(src, size, plan, compressed, streamed):
     return tuple(records)
 
 
+def o4_table(data):
+    """Decode the one checksummed, size-bounded directory, never the Brotli bodies."""
+    if (len(data) < 6 or data[:4] != b'\x28\xb5\x2f\xfd' or not data[4] & 4):
+        raise ValueError('invalid O4 directory frame')
+    flags = data[4]
+    single = bool(flags & 32)
+    field = (int(single), 2, 4, 8)[flags >> 6]
+    at = (5 if single else 6) + (0, 1, 2, 4)[flags & 3]
+    if not field or len(data) < at + field:
+        raise ValueError('missing O4 directory size')
+    size = int.from_bytes(data[at:at + field], 'little') + (256 if field == 2 else 0)
+    if not 8 <= size <= 384 << 10 or (not single and data[5] > 9 * 8):
+        raise ValueError('invalid O4 directory size or window')
+    try:
+        from compression.zstd import ZstdDecompressor, ZstdError
+    except ImportError:
+        try:
+            from zstandard import ZstdDecompressor, ZstdError
+        except ImportError as exc:
+            raise ValueError('O4 analysis requires Python 3.14+ or the zstandard module') from exc
+        try:
+            table = ZstdDecompressor().decompress(data, allow_extra_data=False)
+        except ZstdError as exc:
+            raise ValueError('invalid O4 directory') from exc
+    else:
+        try:
+            decoder = ZstdDecompressor()
+            table = decoder.decompress(data, max_length=size + 1)
+            if not decoder.eof or decoder.unused_data:
+                raise ValueError('expected exactly one O4 directory frame')
+        except ZstdError as exc:
+            raise ValueError('invalid O4 directory') from exc
+    if len(table) != size:
+        raise ValueError('wrong O4 directory size')
+    return table
+
+
+def o4_groups(src, size, end, standalone):
+    n = int.from_bytes(read_exact(src, 4), 'little')
+    if not 6 <= n <= 400 << 10:
+        raise ValueError('invalid O4 index length')
+    table = o4_table(read_exact(src, n))
+    groups, flags = struct.unpack_from('<II', table)
+    sequential, total = flags >> 31, flags & 0x7fffffff
+    entries = groups if sequential else total
+    if not (1 <= groups <= 4096 and groups <= total <= min(size, 32768)
+            and len(table) == 8 + 8 * entries + 24 * groups):
+        raise ValueError('invalid O4 directory dimensions')
+    positions = struct.unpack_from(f'<{entries}Q', table, 8)
+    if sequential:
+        ranges = (0,) + positions
+    else:
+        ranges = sorted(positions) + [size]
+    if ranges[0] != 0 or ranges[-1] != size or any(a >= b for a, b in zip(ranges, ranges[1:])):
+        raise ValueError('invalid O4 output offsets')
+    lengths = {a: b - a for a, b in zip(ranges, ranges[1:])}
+    if not sequential and max(lengths.values()) > 12 * MIB:
+        raise ValueError('oversized O4 record')
+    frames = []
+    offset = src.tell()
+    seen = 0
+    for count, plan, packed, cost, _, _ in struct.iter_unpack('<6I', table[8 + 8 * entries:]):
+        if not (0 < count <= total - seen and count * 10 <= plan <= 192 * MIB
+                and 0 < packed <= 192 * MIB and 0 < cost <= MIN_MIB * MIB):
+            raise ValueError('invalid O4 group')
+        output = (lengths[ranges[len(frames)]] if sequential
+                  else sum(lengths[p] for p in positions[seen:seen + count]))
+        if not count <= output <= count * 12 * MIB:
+            raise ValueError('invalid O4 group output')
+        frames.append(Frame(output, 44 * MIB, o4_records=count))
+        offset += packed
+        seen += count
+    if seen != total or (offset != end and not (standalone and end == src.tell())):
+        raise ValueError('incomplete or oversized O4 archive')
+    return frames
+
+
 def read_archive(path):
-    """Only modes 71 and 72 need the Zstd stream to read record headers."""
+    """Read O4's index, or inspect record headers for the other modes."""
     frames = []
     with path.open("rb") as src:
         end = src.seek(0, 2)
@@ -159,6 +238,8 @@ def read_archive(path):
             raise ValueError("invalid StorePack archive magic")
         while left:
             mode = read_exact(src, 1)[0]
+            if not frames and mode == O4:
+                return o4_groups(src, left, end, path.name == 'index.apkr')
             if frames and frames[0].grouped != (mode == GROUPED):
                 raise ValueError("cannot mix grouped and ordinary frames")
             if mode in (STREAMED, GROUPED):
@@ -285,6 +366,19 @@ def analyze(path, workers):
     frames = read_archive(path)
     slots = min(2 * workers, 16)
     minimum = MIN_MIB
+    if frames and frames[0].o4_records:
+        # Each O4 group reserves its entire decoder and record slot.
+        # No output queue and no borrowing, even for tiny records.
+        parallel = min(workers, len(frames))
+        slot = max(f.peak for f in frames)
+        minimum = budget_mib(2 * MIB + slot)
+        full = budget_mib(2 * MIB + slot * parallel)
+        yield dict(path=str(path), magic=MAGIC.decode("ascii"), api='file', threads=workers,
+                   frames=len(frames), stored_frames=0, streamed_frames=0,
+                   max_parallel_frames=parallel, worker_budget_mib=full, queue_budget_mib=full,
+                   streamed_records=0, grouped_records=sum(f.o4_records for f in frames),
+                   minimum_budget_mib=minimum)
+        return
     if any(f.records for f in frames):
         stream, file = grouped_bounds(frames, workers, slots)
         minimum = budget_mib(max(f.peak + max(r.peak for r in f.records)
@@ -324,7 +418,7 @@ def main():
                         writer.writerow(row)
                     else:
                         print(("{path} {magic} {api:6} | frames={frames} STORED={stored_frames} O2-stream={streamed_frames}"
-                               " O2-records={streamed_records} O3-records={grouped_records}"
+                               " O2-records={streamed_records} O3/O4-records={grouped_records}"
                                " | minimum={minimum_budget_mib} MiB"
                                " | up to {max_parallel_frames}/{threads} workers"
                                " | worker budget={worker_budget_mib} MiB"

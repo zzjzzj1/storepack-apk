@@ -1,6 +1,6 @@
 [package]
 name = "storepack-apk"
-version = "0.10.0"
+version = "0.11.0-preview.1"
 edition = "2021"
 default-run = "storepack-apk"
 # Limit the release archive to the project root, even when a local
@@ -17,6 +17,7 @@ include = [
     "/README.md",
     "/docs/o2.md",
     "/docs/o3.md",
+    "/docs/o4.md",
     "/docs/structured-transforms.md",
     "/docs/deflate-replay.md",
     "/LICENSE",
@@ -42,6 +43,10 @@ rayon = "1.11"
 zstd = { version = "=0.13.3", default-features = false }
 tempfile = "3"
 memmap2 = "0.9"
+brotlic-sys = "=0.2.5"
+crc32fast = "1"
+libsais-sys = { version = "=0.2.0", default-features = false }
+rand_mt = { version = "=6.1.0", default-features = false }
 
 [dev-dependencies]
 flate2 = "1"

@@ -7,6 +7,7 @@ use rayon::{prelude::*, ThreadPool};
 use std::ops::Range;
 
 pub(crate) mod o3;
+pub(crate) mod o4;
 
 #[derive(Clone)]
 enum Piece {

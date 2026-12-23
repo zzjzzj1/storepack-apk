@@ -1,11 +1,15 @@
 # StorePack APK
 
+**O4 预览版** · [试用步骤](#选择-o4) · [Android AAR](android/demo/libs/storepack-android-0.11.0-preview.1.aar) · [分组与重排原理](docs/o4.md) · [100 款应用包体对比](benchmarks/android/sizes.md)
+
 <!-- android-summary-start -->
-StorePack APK 是面向 Android 应用商店全量分发的无损压缩库。服务端把已签名 APK 打包为 `.apkr`，客户端支持**边下载边还原、多线程解码和顺序流式写入**，可直接写入文件或 Android 安装会话。还原结果与原签名 APK 逐字节一致。
+StorePack APK 是面向 Android 应用商店全量分发的无损压缩库。服务端把已签名 APK 打包为 `.apkr`，客户端可**边下载边还原**，输出与原签名 APK 逐字节一致。O1～O3 可以直接写入 Android 安装会话，O4 通过并发下载和定位写入生成本地 APK。
 
-实测抖音、微信、美团等 **100 款主流应用**的原签名包。与直接 Zstd 19 相比，默认模式 **O1 少传 8.55%**，**O2 少传 17.74%**，**O3 少传 22.48%**。其中 O3 比原签名 APK 少传 27.59%。详见[下载大小和真机还原耗时](#真机基准)。
+在抖音、微信、美团等 **100 款主流应用**上，相比直接 Zstd 19，原签名包的总下载量分别减少 **8.55%（O1）**、**17.74%（O2）**、**22.48%（O3）** 和 **25.71%（O4）**。
 
-> **DEX 和 SO 均以 ZIP STORED 保存时，推荐 O3。** 在 100 款免压缩模拟包上，O3 的总下载量比直接 Zstd 19 少 **15.79%**，比 O2 少 **3.91%**。
+> **[O4 预览](docs/o4.md)** 优先减小下载包。服务端把相似记录排在一起，按组使用 Brotli 压缩。在原签名包上比 O3 再少 **4.16%**。在 100 款 DEX 和 SO 免压缩模拟包上，O4 比直接 Zstd 19 少传 **20.01%**，比 O3 再少 **5.01%**。支持单路响应和多路分组下载，输出需要可定位文件。[试用方法](#选择-o4) · [逐应用包体](benchmarks/android/sizes.md)
+
+> **需要直接写入安装会话，且 DEX 和 SO 均免压缩时，推荐 O3。** 在 100 款免压缩模拟包上，O3 的总下载量比直接 Zstd 19 少 **15.79%**，比 O2 少 **3.91%**。
 >
 > 其中 20 款在 3 台手机上做了热读测试。按每 100 MiB 输入折算，4 线程 O3 文件还原比单线程 Zstd JNI 少用 **63.4～81.3 ms**。[查看文件和流式还原耗时](benchmarks/android/)
 <!-- android-summary-end -->
@@ -14,13 +18,14 @@ StorePack APK 是面向 Android 应用商店全量分发的无损压缩库。服
 | --- | --- | --- |
 | **O1**（默认） | 希望**保留现有下载链路**，优先控制还原耗时和内存预算 | 沿用整包下载、断点续传和重试逻辑。下载完 `.apkr` 后，在安装前调用 [`restoreFile`](#1-restorefile-还原到本地-apk) 或 [`restore`](#2-restore-顺序写入安装会话) |
 | **[O2](#o2-怎样处理-dex-和-so)** | 需要比 O3 更细的重试粒度、更低的分包预算，或更看重本地还原速度 | 按条目独立封装 DEX 和 SO。可用 `restoreFile` 整包还原，也可按帧[分片下载](#服务端分片下载) |
-| **[O3](docs/o3.md)** | **DEX 和 SO 均免压缩时首选**，也适合优先减少下载量的商店 | 完整下载后用 [`restoreFile`](#1-restorefile-还原到本地-apk)。支持分片时，搭配 `split --parts auto` [边下载边还原](#3-分段还原)，中断后[复用本地缓存](#断网后如何续传) |
+| **[O3](docs/o3.md)** | 希望减小下载量，同时保留顺序流式输出 | 完整下载后用 [`restoreFile`](#1-restorefile-还原到本地-apk)。支持分片时，搭配 `split --parts auto` [边下载边还原](#3-分段还原)，中断后[复用本地缓存](#断网后如何续传) |
+| **[O4](docs/o4.md)** | 能定位写入本地 APK，希望进一步压小下载包 | 使用本分支 CLI 和[预览 AAR](android/demo/libs/storepack-android-0.11.0-preview.1.aar)。支持整包文件、单条网络响应或[多组并发下载](android/README.md#o4-分组下载与恢复)，输出须为可定位文件 |
 
-O1 保留原始 LZ77 匹配决策。O2 进一步利用 DEX 和 ARM64 SO 的结构压缩数据。O3 将相邻记录分组，让 Zstd 跨记录匹配重复内容，并为需要重建的 DEFLATE 流选择预测器。三种模式共用[五个客户端接口](#商店接入)，客户端自动识别格式。
+O1 保留原始 LZ77 匹配决策。O2 进一步利用 DEX 和 ARM64 SO 的结构压缩数据。O3 将相邻记录分组，让 Zstd 跨记录匹配重复内容，并为需要重建的 DEFLATE 流选择预测器。O4 沿用 O3 的记录，增加相似性重排与独立 Brotli 分组。客户端自动识别格式。
 
 若仅 DEX 免压缩，部分 SO 仍用 DEFLATE，客户端可能需要重建 SO 的压缩流。建议用实际签名包对比 O2 和 O3 的下载量与还原耗时。
 
-**[下载 0.10.0 CLI 和 Android AAR](https://github.com/zzjzzj1/storepack-apk/releases/tag/v0.10.0)** · [O3 打包与分片](#选择-o3) · [O3 技术方案](docs/o3.md)
+**[正式版 CLI 和 AAR（O1～O3）](https://github.com/zzjzzj1/storepack-apk/releases/tag/v0.10.0)** · [O3 打包与分片](#选择-o3) · [O3 技术方案](docs/o3.md) · [O4 文件还原](docs/o4.md)
 
 [Android SDK](android/README.md) · [Demo](android/demo/) · [命令行工具](#快速开始) · [分发收益估算](#分发收益估算) · [真机基准](#真机基准) · [算法与文件格式](#算法与文件格式) · [验证用例](#验证用例) · [商店接入](#商店接入) · [下载版本](https://github.com/zzjzzj1/storepack-apk/releases/latest)
 
@@ -36,6 +41,7 @@ O1 保留原始 LZ77 匹配决策。O2 进一步利用 DEX 和 ARM64 SO 的结�
 | O1 | 85.42 MiB | 7.99 MiB | 36.88 PiB | **425 万元** | **369 万元** |
 | O2 | 76.84 MiB | 16.57 MiB | 76.50 PiB | **882 万元** | **766 万元** |
 | O3 | 72.41 MiB | 21.00 MiB | 96.94 PiB | **1,118 万元** | **970 万元** |
+| O4 | 69.40 MiB | 24.01 MiB | 110.84 PiB | **1,278 万元** | **1,109 万元** |
 
 假设流量单价为 0.11 元/GiB，或按峰值带宽计费，每天每 Mbps 为 0.48 元，峰值降幅为平均带宽降幅的 2 倍。两种估算不能相加，实际费用取决于商店覆盖率、应用构成和计费合同。
 
@@ -91,10 +97,13 @@ O1 保留原始 LZ77 匹配决策。O2 进一步利用 DEX 和 ARM64 SO 的结�
 | O1 | 13.49 GiB | 8.55% | 12.80 GiB | 1.15% |
 | O2 | 12.14 GiB | 17.74% | 11.35 GiB | 12.36% |
 | O3 | 11.44 GiB | 22.48% | 10.91 GiB | 15.79% |
+| O4 | 10.96 GiB | 25.71% | 10.36 GiB | 20.01% |
 
-[逐应用包体](benchmarks/android/sizes.md) · [字节数与 SHA-256](benchmarks/android/cases.csv)
+[逐应用包体](benchmarks/android/sizes.md) · [原包、Zstd 及 O1～O3 字节数](benchmarks/android/cases.csv) · [O4 字节数及校验值](benchmarks/android/o4.csv)
 
 ### Android SDK 热读还原耗时
+
+本表为 SDK 0.10.0 的 O1～O3 热读数据。O4 仅列包体结果，真机耗时待补充。
 
 20 款应用在每台设备上各测 6 轮。每轮交错执行 Zstd JNI、文件还原和流式还原。先取各应用的中位耗时，再按累计 APK 字节数折算为**每 100 MiB 的毫秒数**。各档的 Zstd JNI 数据来自各自的同组对照，差值为 StorePack 减去 Zstd JNI。
 
@@ -114,7 +123,7 @@ O1 保留原始 LZ77 匹配决策。O2 进一步利用 DEX 和 ARM64 SO 的结�
 
 #### DEX/SO 免压缩模拟包
 
-DEX 和 SO 均采用 ZIP STORED 时，优先推荐 O3。O2 和 O3 都省去了重建这些条目 DEFLATE 流的工作，O3 还可以跨条目压缩重复内容。仅 DEX 免压缩、SO 仍用 DEFLATE 时，建议用实际签名包单独测试。
+需要顺序输出且 DEX 和 SO 均免压缩时，优先推荐 O3。O2 和 O3 都省去了重建这些条目 DEFLATE 流的工作，O3 还可以跨条目压缩重复内容。仅 DEX 免压缩、SO 仍用 DEFLATE 时，建议用实际签名包单独测试。
 
 | 档位 | 设备 | Zstd JNI | 文件还原 | 文件差值 | 流式还原 | 流式差值 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -127,27 +136,29 @@ DEX 和 SO 均采用 ZIP STORED 时，优先推荐 O3。O2 和 O3 都省去了�
 
 使用 4 线程 StorePack 和单线程 Zstd JNI，热读前确认输入页已全部驻留。计时包括解码和输出文件写入，不含强制刷盘、网络传输或系统安装。每次还原均与输入 APK 逐字节比对。
 
-O1、O2、O3 的默认[分包预算](#分包预算)分别为 40、100、133 MiB。预算约束在途缓冲区，进程内存还包括线程栈、解码器和运行时开销。
+O1、O2、O3、O4 的默认[分包预算](#分包预算)分别为 40、100、133、178 MiB。预算约束在途缓冲区，进程内存还包括线程栈、解码器和运行时开销。
 
 [REDMI K80 Ultra](benchmarks/android/redmi.md) · [vivo S15 Pro](benchmarks/android/vivo.md) · [一加 6T](benchmarks/android/oneplus.md) · [测试方法与原始记录](benchmarks/android/)
 <!-- android-benchmark-end -->
 
 ## 快速开始
 
-**Android 客户端**引入 [StorePack AAR](android/README.md#1-接入-aar)。三个模式均支持[整包文件还原](#1-restorefile-还原到本地-apk)。采用 O2 或 O3 分片下载时，参考[服务端分片](#服务端分片下载)和客户端的[边下载边还原示例](#3-分段还原)。[五个接口的用法](#商店接入) · [对比测试 Demo](android/demo/)
+**Android 客户端**引入 [Demo 随附的预览 AAR](android/demo/libs/storepack-android-0.11.0-preview.1.aar)，支持 O1～O4。完整文件可调用 `restoreFile`。下载时同步还原 O4，可用 `restoreToFile` 或 [O4 分组会话](android/README.md#o4-分组下载与恢复)。需要顺序写入 Android 安装会话时，可用 O1～O3。[接口选择](#商店接入) · [对比测试 Demo](android/demo/)
 
-**服务端**使用 [预编译 CLI](https://github.com/zzjzzj1/storepack-apk/releases/tag/v0.10.0) 或[从源码构建](#从源码构建)。以下示例用 [O3](#选择-o3) 打包并校验还原结果。省略 `-O3` 使用默认的 O1，换成 `-O2` 使用[按条目压缩](#选择-o2)。
+**服务端**使用预览分支的 CLI。以下命令把签名 APK 压成 O4，按默认四线程还原后与输入逐字节比较。默认打包模式为 O1，指定 `-O2`、`-O3` 或 `-O4` 可选择相应模式。
 
 ```sh
-# 在预编译 CLI 解包目录执行。源码构建时将 tool 设为 ./target/release/storepack-apk
-tool=./storepack-apk
+git clone --branch preview/o4 https://github.com/zzjzzj1/storepack-apk.git
+cd storepack-apk
+cargo build --release --locked --bin storepack-apk
+tool=./target/release/storepack-apk
 "$tool" --version
-"$tool" pack app.apk app.apkr -O3 --threads 8
+"$tool" pack /path/to/app.apk app.apkr -O4 --threads 8
 "$tool" restore app.apkr restored.apk --threads 4
-cmp app.apk restored.apk
+cmp /path/to/app.apk restored.apk
 ```
 
-[发布页](https://github.com/zzjzzj1/storepack-apk/releases)提供各平台的独立 CLI 和 `SHA256SUMS`。解包后可直接运行 `./storepack-apk --help`，无需另装 Zstd。建议配套使用同一版本的 CLI 和 Android SDK。
+[正式版下载页](https://github.com/zzjzzj1/storepack-apk/releases/tag/v0.10.0)提供 O1～O3 的独立 CLI 和 `SHA256SUMS`。O4 需要本分支的 CLI 和 SDK。
 
 | 运行环境 | 归档文件名后缀 |
 | --- | --- |
@@ -158,7 +169,7 @@ cmp app.apk restored.apk
 
 ### 在手机上验证 CLI 输出
 
-在电脑上准备好 `app.apk`、对应的 `app.apkr` 和 Android 版 CLI 归档。以下命令在手机上完成还原，并把结果取回电脑比对。
+以下示例使用正式版 O1～O3。准备好 `app.apk`、对应的 `app.apkr` 和 Android 版 CLI 归档。以下命令在手机上完成还原，并把结果取回电脑比对。
 
 ```sh
 set -e
@@ -177,22 +188,26 @@ cmp app.apk from-phone.apk
 ```text
 storepack-apk pack    INPUT.apk  OUTPUT.apkr [-O1|-O2] [--level N] [--threads N] [--chunk-stored true|false]
 storepack-apk pack    INPUT.apk  OUTPUT.apkr -O3 [--level N] [--threads N] [--frame-mib N|--single-frame]
+storepack-apk pack    INPUT.apk  OUTPUT.apkr -O4 [--quality N] [--threads N] [--group-mib N] [--reorder auto|always|never]
 storepack-apk split   INPUT.apkr OUTPUT_DIR  --parts N|auto
-storepack-apk restore INPUT.apkr OUTPUT.apk  [--threads N] [--buffer-mib N] [--max-bytes N]
+storepack-apk restore INPUT.apkr|O4_PARTS_DIR OUTPUT.apk [--threads N] [--buffer-mib N] [--max-bytes N]
 storepack-apk --version
 storepack-apk --help
 ```
 
 | 参数 | 命令 | 默认值 | 含义 |
 | --- | --- | ---: | --- |
-| `-O1` / `-O2` / `-O3` | pack | `-O1` | O1 保留 LZ77 决策。O2 额外尝试 DEX 和 ARM64 SO 结构变换。O3 在此基础上选择预测器并分组压缩 |
+| `-O1` / `-O2` / `-O3` / `-O4` | pack | `-O1` | O1 保留 LZ77 决策。O2 额外尝试 DEX 和 ARM64 SO 结构变换。O3 在此基础上选择预测器并分组压缩。O4 通过独立 Brotli 分组支持按相似性重排 |
 | `--level` | pack | O1/O2 为 19，O3 为 22 | 外层 Zstd 压缩等级。O3 选择记录时的试压等级最高为 19 |
 | `--frame-mib` | pack | 128 | O3 每个外层帧的目标 APK 输出量，单位 MiB。按完整记录对齐，与下载字节数不同 |
 | `--single-frame` | pack | 关闭 | O3 整包共用一个 Zstd 帧，与 `--frame-mib` 互斥，只能从整包起点重新还原 |
+| `--quality` | pack | 11 | O4 的 Brotli 质量等级，范围 0～11 |
+| `--group-mib` | pack | 56 | O4 每组的目标记录字节数，以变换后的 MiB 计，范围 1～128 |
+| `--reorder` | pack | `auto` | O4 的 `auto` 比较原序和相似性布局。`never` 保留原序，`always` 只尝试相似性布局 |
 | `--chunk-stored` | pack | true | 仅用于 O1/O2。对大于 8 MiB 的普通 ZIP STORED 条目，每 32 MiB 压成一帧。设为 `false` 时使用一个连续帧。O2 为每个入选的 DEX 和 SO 条目单独编码一帧 |
-| `-n` / `--parts` | split | 必填 | 指定 1 到原包外层帧数之间的整数，或用 `auto` 为每个外层帧生成一片 |
+| `-n` / `--parts` | split | 必填 | 指定 1 到原包外层帧数之间的整数，或用 `auto` 为每个外层帧生成一片。O4 按完整组划分并共享目录 |
 | `--threads` | pack / restore | 自动 / 4 | 省略或传 0 时，服务端由 Rayon 选择线程数，客户端使用 4 个工作线程。正整数显式指定线程数 |
-| `--buffer-mib` | restore | O1 为 40，O2 为 100，O3 为 133 | 每次还原的在途分包共享预算，单位 MiB。最低可设置 25 MiB，O3 还需容纳外层解码器和至少一条记录 |
+| `--buffer-mib` | restore | O1 为 40，O2 为 100，O3 为 133，O4 为 178 | 在途分包共享预算，单位 MiB。最低可设置 25 MiB，O3 的最低需求取决于包体，O4 最低 46 MiB |
 | `--max-bytes` | restore | 4294967296 | 允许还原的 APK 最大字节数。64 位 CLI 默认允许 4 GiB，建议按可信清单中的原 APK 大小设置 |
 
 CLI 只创建新的文件或目录，成功后才将临时输出改为目标名称。打包时的分帧方式与客户端线程数可独立配置。
@@ -206,6 +221,8 @@ cmp game.apk game-restored.apk
 ```
 
 ### 服务端分片下载
+
+O4 的 `split` 会写出一份共享目录和一组 `.spg` 数据文件，使用[分组会话](android/README.md#o4-分组下载与恢复)并发还原。下文的独立 APKR 分片适用于 O1～O3。
 
 `split` 将已有的 O1、O2 或 O3 包拆成独立 APKR。每片包含连续的完整帧，可以单独下载、重试和还原。以下示例为每个外层帧生成一片，输出目录须尚未创建。
 
@@ -293,9 +310,40 @@ let (wire, stats) = server.pack_o3(&apk, O3Options::default())?;
 
 希望缩小失败后的重放范围时，可用 `--frame-mib 64` 调整目标。使用 `--single-frame` 时整包只有一个独立解码起点，仍支持帧内并行，Zstd 窗口上限仍为 32 MiB。O3 默认每次还原使用 133 MiB 的在途缓冲预算，按需分配。[O3 压缩原理](docs/o3.md#服务端如何组合记录) · [调度与内存](docs/o3.md#客户端调度与内存) · [断点续传](docs/o3.md#断网与进程重启)
 
+### 选择 O4
+
+O4 适合安装器可以直接使用本地 APK 的商店。它复用 O3 的记录，把能互相匹配的内容放到同一个 Brotli 组。服务端分别试压原序和重排布局，计入目录开销后选择较小的一份。
+
+假设四条记录的原顺序是 A、B、C、D。A 和 C 的指令相似，B 和 D 包含重复字符串。把相似的记录放在一起，后面的记录就有机会引用前面的字节。客户端按目录写回原位置，两组可以并行处理。
+
+```mermaid
+flowchart LR
+    R["原 APK 记录<br/>A · B · C · D"] --> S["服务端按相似性重排"]
+    S --> X["Brotli 组 0<br/>A · C"]
+    S --> Y["Brotli 组 1<br/>B · D"]
+    X --> W["按目录定位写入"]
+    Y --> W
+    W --> A["还原后的 APK<br/>A · B · C · D"]
+```
+
+**边下载边还原。** `restoreToFile` 读取一条网络响应，解出一条记录就可以写入，无需等到整组下载完成。多路下载使用同一个 `O4Session`，不同线程分别解码独立组。默认 178 MiB 缓冲预算可调度最多四个组。需要顺序写入安装会话时，请选 O1～O3。
+
+```sh
+set -e
+tool=./target/release/storepack-apk
+"$tool" pack app.apk app-O4.apkr -O4 --threads 8
+"$tool" restore app-O4.apkr checked-O4.apk --threads 4
+cmp app.apk checked-O4.apk
+"$tool" split app-O4.apkr app-O4-parts --parts auto
+"$tool" restore app-O4-parts checked-parts.apk
+cmp app.apk checked-parts.apk
+```
+
+[排序算法、文件布局和预算](docs/o4.md) · [Android 分组下载和中断恢复](android/README.md#o4-分组下载与恢复)
+
 ## 算法与文件格式
 
-[打包流程](#从打包到还原) · [O2 结构变换](#o2-怎样处理-dex-和-so) · [O3 分组压缩](docs/o3.md) · [指令分列](#lz77-指令如何分列) · [分包边界](#如何选择分包边界) · [APKR 整体布局](#整体布局) · [分列帧布局](#分列帧的内部布局) · [并行和流式还原](#客户端如何并行和流式还原)
+[打包流程](#从打包到还原) · [O2 结构变换](#o2-怎样处理-dex-和-so) · [O3 分组压缩](docs/o3.md) · [O4 分组与重排](docs/o4.md) · [指令分列](#lz77-指令如何分列) · [分包边界](#如何选择分包边界) · [APKR 整体布局](#整体布局) · [分列帧布局](#分列帧的内部布局) · [并行和流式还原](#客户端如何并行和流式还原)
 
 ### 从打包到还原
 
@@ -312,11 +360,13 @@ flowchart LR
     E --> W["APKR"]
     G --> W
     W --> F["文件接口<br/>并行定位写入"]
-    W --> I["流式接口<br/>按序交付"]
+    W --> I["O1～O3 流式接口<br/>按序交付"]
+    A --> J["O4<br/>记录重排与 Brotli 分组"]
+    J --> K["APKR<br/>共享目录与独立组"] --> F
     F --> O["签名 APK<br/>逐字节一致"]
     I --> O
     classDef wire fill:#e0f2fe,stroke:#0369a1,color:#082f49,stroke-width:2px
-    class W wire
+    class W,K wire
 ```
 
 O1 通过中央目录定位单卷 ZIP/ZIP64 中未加密、方法为 8 的条目。对可解析的 DEFLATE 流处理 stored、fixed Huffman 和 dynamic Huffman 三种块。ZIP 头、中央目录、签名块、对齐间隙、其他方法的数据以及无法解析的条目按原字节保留。跨块匹配只需要记下原长度和距离，整个过程都无需展开匹配引用的数据，也无需重新搜索 LZ77 匹配。[ZIP 解析](src/zip.rs) · [DEFLATE 实现](src/deflate.rs) · [RFC 1951](https://www.rfc-editor.org/rfc/rfc1951.html)
@@ -511,7 +561,7 @@ flowchart LR
 
 #### 整体布局
 
-一份 `.apkr` 由一个文件头和一串连续的分包组成。文件头记录原 APK 的长度，客户端在写出数据前检查该长度是否超过上限。分包的排列顺序与原 APK 中对应的字节区间一致。
+O1～O3 的 `.apkr` 由一个文件头和一串连续的分包组成。文件头记录原 APK 的长度，客户端在写出数据前检查该长度是否超过上限。分包的排列顺序与原 APK 中对应的字节区间一致。[O4 文件布局](docs/o4.md#apkr-布局)允许内层记录重排，通过共享目录恢复原位置。
 
 下图以 O1 的三个分包为例。从上到下依次是文件头、分包 A、分包 B 和分包 C。每个分包内部从左到右依次是帧头和一个 Zstd 帧。
 
@@ -544,7 +594,7 @@ flowchart TB
 
 #### 分包类型与解码路径
 
-客户端读取分包首字节 `mode`，自动选择解码方式。O2 可以同时包含普通帧和结构化帧。O3 的所有外层帧均为模式 72，整包与分片的判断方式相同。
+客户端读取分包首字节 `mode`，自动选择解码方式。O2 可以同时包含普通帧和结构化帧。O3 的所有外层帧均为模式 72，整包与分片的判断方式相同。O4 用模式 73 标记整包，按共享目录定位各组。
 
 ```mermaid
 flowchart LR
@@ -558,6 +608,7 @@ flowchart LR
     P -->|"模式 70"| F["结构逆变换和原 DEFLATE 重建"]
     P -->|"模式 71"| G["并行还原 DEX 或 SO 记录"]
     P -->|"模式 72"| H["O3 顺序解 Zstd<br/>并行还原记录"]
+    P -->|"模式 73"| J["O4 按组解 Brotli<br/>按目录定位写入文件"] --> O
     H --> O
     E --> O
     F --> O
@@ -580,10 +631,11 @@ Zstd 帧带有内容长度和校验和。帧头中的多字节整数都按小端
 | O2 原 DEFLATE 重建 | 模式 `70`，在常规分包头后追加展开长度 `u32` 和纠错区域长度 `u32`，共 21 字节 |
 | O2 帧内分段 | 模式 `71`（`u8`）、APK 输出长度 `u64`、解帧长度 `u64`、压缩帧长 `u64`，共 25 字节 |
 | O3 分组压缩 | 模式 `72`（`u8`）、APK 输出长度 `u64`、内部记录总长 `u64`、压缩帧长 `u64`，共 25 字节 |
+| O4 定位写入 | 模式 `73`（`u8`）、目录长度 `u32`、[共享目录](docs/o4.md#apkr-布局)，随后为独立 Brotli 流 |
 
-模式 69 的记录体直接存放结构化区段。模式 70 在这些区段前存放 DEFLATE 纠错数据。两种模式在独立帧、帧内分段和 O3 组内共用一套[字段布局和还原规则](docs/structured-transforms.md)。
+模式 69 的记录体直接存放结构化区段。模式 70 在这些区段前存放 DEFLATE 纠错数据。两种模式在独立帧、帧内分段、O3 和 O4 组内共用一套[字段布局和还原规则](docs/structured-transforms.md)。
 
-模式 72 解帧后是有界记录。每条记录头保存模式、输出长度和记录体长度，模式 70 还保存展开长度与纠错长度。普通头 9 字节，预测头 17 字节。记录体内不嵌套 Zstd 帧。[O3 记录布局](docs/o3.md#文件与记录布局)
+模式 72 和 73 的组解开后都是有界记录。每条记录头保存模式、输出长度和记录体长度，模式 70 还保存展开长度与纠错长度。普通头 9 字节，预测头 17 字节。记录体内不嵌套 Zstd 帧。[O3 记录布局](docs/o3.md#文件与记录布局)
 
 模式 71 解帧后按顺序读取各条记录。记录头为模式 `u8`、输出长度 `u32`、记录体长度 `u32`、展开长度 `u32`、纠错区域长度 `u32`。记录体可选原字节（0）、直接结构变换（69）或预测重建（70），记录体内没有嵌套的 Zstd 帧。
 
@@ -637,7 +689,7 @@ flowchart LR
 
 ### 客户端如何并行和流式还原
 
-同一份 `.apkr` 可以交给任一接口。输入和输出都是本地文件时，使用 `restoreFile`。从网络流读取或向安装会话写入时，使用 `restore`。包内是否包含大 STORED 条目不影响这个选择。O1 与 O2 的普通分包按帧并行。O2 的大条目结构帧（模式 71）和 O3 的分组帧（模式 72）都支持帧内并行。以下以普通分包为例。
+O4 支持从本地文件或网络流读取，只能写入可定位文件。以下文件与顺序流两种路径均可用于 O1～O3。输入和输出都是本地文件时，使用 `restoreFile`。从网络流读取或向安装会话写入时，使用 `restore`。包内是否包含大 STORED 条目不影响这个选择。O1 与 O2 的普通分包按帧并行。O2 的大条目结构帧（模式 71）和 O3 的分组帧（模式 72）都支持帧内并行。以下以普通分包为例。
 
 #### 本地文件还原
 
@@ -701,10 +753,11 @@ sequenceDiagram
 | O2 模式 70 | 取解帧、逆变换、重建三个阶段中的最大占用，最多 25 MiB |
 | O2 模式 71 | 一个活动窗口（最多 8 MiB）和 1 MiB 解码开销，加上全部在途记录的工作区，每条最多 16 MiB |
 | O3 模式 72 | 一个活动窗口（最多 32 MiB）和 1 MiB 解码开销，加上全部在途记录的工作区，每条最多 25 MiB |
+| O4 模式 73 | 共享目录 2 MiB，每组固定预留 19 MiB 给解码器和输入缓冲，25 MiB 给记录。详见[调度与预算](docs/o4.md#调度与预算) |
 
 模式 70 在逆变换完成后只保留展开内容和纠错数据，随后释放完整解帧缓冲，再申请 APK 输出缓冲。记压缩帧长为 `Z`、解帧长度为 `P`、展开长度为 `D`、纠错区域长度为 `C`、输出长度为 `A`。预留量为 `max(P + Z, P + D + max(C, 512 KiB), D + C + A + 512 KiB)`。
 
-在途分包数最多为 `min(2 × 工作线程数, 16)`。即使还有空闲线程，调度器也要等剩余预算足够才会提交下一帧。例如文件接口有 40 MiB 预算，三个在途分包各预留 12 MiB，下一个分包需要 8 MiB。
+O1～O3 的在途分包数最多为 `min(2 × 工作线程数, 16)`。即使还有空闲线程，调度器也要等剩余预算足够才会提交下一帧。例如文件接口有 40 MiB 预算，三个在途分包各预留 12 MiB，下一个分包需要 8 MiB。
 
 ```mermaid
 flowchart LR
@@ -717,15 +770,15 @@ flowchart LR
     class D ready
 ```
 
-**默认自动预算为 O1 40 MiB、O2 100 MiB、O3 133 MiB。** 文件和流式接口从 40 MiB 开始，读到首个 O2 结构化帧（模式 69～71）时提高到 100 MiB，读到 O3 分组帧（模式 72）时使用 133 MiB。无需预扫描，按需分配。
+**默认自动预算为 O1 40 MiB、O2 100 MiB、O3 133 MiB、O4 178 MiB。** O4 单独按组调度，46 MiB 足以逐组还原，178 MiB 可容纳四组完整工作区。O1～O3 的文件和流式接口从 40 MiB 开始，读到首个 O2 结构化帧（模式 69～71）时提高到 100 MiB，读到 O3 分组帧（模式 72）时使用 133 MiB。无需预扫描，按需分配。
 
-通过 CLI 的 `--buffer-mib`、Android 的 `setBufferBudgetMiB` 或 Rust 的 `Codec::with_stream_budget` 显式指定后，整个还原过程都使用指定值。允许设置的最小值为 25 MiB。O3 的最低需求因包而异。预算不足以容纳解码器和一条记录时返回错误。按最大窗口和单条记录上界计算，58 MiB 能满足 O3 的逐条调度需求。
+通过 CLI 的 `--buffer-mib`、Android 的 `setBufferBudgetMiB` 或 Rust 的 `Codec::with_stream_budget` 显式指定后，整个还原过程都使用指定值。允许设置的最小值为 25 MiB。O3 的最低需求因包而异。预算不足以容纳解码器和一条记录时返回错误。按最大窗口和单条记录上界计算，58 MiB 能满足 O3 的逐条调度需求。O4 对每个并发组独立预留完整工作区，1～4 组并发依次需要 46、90、134、178 MiB。
 
 O1 普通分包最多需要 16 MiB 指令缓冲和 8.03125 MiB 压缩数据缓冲，向上取整为 25 MiB。O2 的大条目结构帧按最坏情况计算，逐条执行需要 `8 + 1 + 16 = 25 MiB`，同时处理四条记录需要 `8 + 1 + 4 × 16 = 73 MiB`。等待顺序交付的输出和其他在途分包也占用同一份预算。并发度取决于分包大小和完成顺序。进程 RSS 还包括线程栈、分配器和 Zstd 上下文。大 STORED 帧的窗口可达 128 MiB。还原无需辅助临时文件，落盘时须为最终 APK 预留空间。
 
 ### 按包估算并发所需的预算
 
-服务端可用 [apkr_budget.py](scripts/apkr_budget.py) 估算还原预算。普通分包只读取帧头和窗口信息。遇到模式 71 或 72 时，脚本流式解开该帧读取记录头，无需重建 APK。脚本支持 Python 3.9 及以上版本。解析帧内记录需要 Python 3.14 的 `compression.zstd` 或 `zstandard` 模块。
+服务端可用 [apkr_budget.py](scripts/apkr_budget.py) 估算还原预算。普通分包只读取帧头和窗口信息。遇到模式 71 或 72 时，脚本流式解开该帧读取记录头，无需重建 APK。O4 仅读取共享目录，可直接分析 `index.apkr`，也可分析完整归档。脚本支持 Python 3.9 及以上版本。解析帧内记录或 O4 目录需要 Python 3.14 的 `compression.zstd` 或 `zstandard` 模块。
 
 ```sh
 python3 scripts/apkr_budget.py app.apkr --threads 4
@@ -736,6 +789,8 @@ python3 scripts/apkr_budget.py ./packages --threads 4 --csv > budgets.csv
 - `worker_budget_mib` 按最不利的帧完成顺序估算。当未完成任务少于指定线程数、队列有空位且下一帧可并行时，这个预算足以继续提交任务。
 - `queue_budget_mib` 为填满整个调度队列预留空间，包括还未执行的任务。队列最多容纳 `min(2 × 线程数, 16)` 个任务。文件接口并行还原帧内记录时，会给外层解码器保留一个名额。
 
+O4 只输出 `file` 行，`frames` 是分组数，`grouped_records` 是记录数。O4 没有等待顺序交付的队列，两个并发预算相同。
+
 文件接口允许非相邻任务同时在途。流式接口按序写出，先解完的任务会保留输出缓冲。流式接口同步处理首个普通分包、大 STORED 帧，以及模式 71 和 72 每帧的第一条记录。上述估算只覆盖分包调度，无法预测进程峰值内存或最快还原时间。商店可用默认值作为实测起点。
 
 ## 验证用例
@@ -744,33 +799,35 @@ python3 scripts/apkr_budget.py ./packages --threads 4 --csv > budgets.csv
 | --- | --- |
 | [原签名包和免压缩模拟包](benchmarks/android/cases.csv) | 用 O1、O2、O3 和 Zstd 分别还原，逐字节比对各自的输入 APK |
 | [整包与分段](android/tests/StorePackTest.java) | 覆盖文件还原、顺序流、分段定位写入和失败重试，核对重组后的完整 APK |
-| [O2/O3 冒烟测试](scripts/smoke.py) | 构造 STORED 与 DEFLATE 两类 DEX 和 ARM64 SO，验证结构化路径、分片清单及还原内容 |
+| [O1～O4 冒烟测试](scripts/smoke.py) | 构造 STORED 与 DEFLATE 两类 DEX 和 ARM64 SO，验证结构化路径、分片清单及还原内容 |
 | [74 个公开 DEFLATE 正例](tests/deflate/README.md) | 每个样本验证 O1 的 36 种列布局和两种预测器的重建，逐字节对照压缩数据，包括填充位 |
-| [基准结果复算](benchmarks/android/README.md) | 核对 O1、O2、O3 的输入和包体数据，复算三种模式各自与 Zstd JNI 交错测试的真机耗时 |
+| [基准结果复算](benchmarks/android/README.md) | 核对 O1～O4 的输入和包体数据，复算 O1～O3 各自与 Zstd JNI 交错测试的真机耗时 |
 
 [应用验证程序](benchmarks/android/verify_apps.py) · [DEFLATE 验证程序](tests/deflate/verify.py) · [基准报告生成器](benchmarks/android/report.py)
 
 ## 商店接入
 
-服务端用 CLI 将已签名的 APK 打包成 `.apkr`，可直接发布到 CDN，也可以先用 `split` 生成分片。**Android SDK 提供两个整包接口和三个分段接口。**
+服务端用 CLI 将已签名的 APK 打包成 `.apkr`，可直接发布到 CDN，也可以先用 `split` 生成分片。**四种模式都能还原到本地文件。** O1～O3 还能顺序写入安装会话。O4 分片通过同一份目录定位写入。
 
 | Java 接口 | 适用场景 | 数据流向 |
 | --- | --- | --- |
 | `long restoreFile(File source, File target)` | 厂商极速安装，安装器能直接使用本地 APK 路径 | 已下载的 `.apkr` → 新的 `.apk` 文件 |
-| `long restore(InputStream source, OutputStream target)` | 使用 Android 安装会话，或需要边下载边还原 | 本地文件流或网络响应流 → 顺序写入目标流 |
-| `long restoreSegment(InputStream input, OutputStream output)` | 各分片顺序到达 | 单片输入流 → 共用输出流 |
-| `long restoreSegment(InputStream input, File target, long apkOffset)` | 多路下载，边下载边还原 | 单片输入流 → 工作文件指定区间 |
+| `long restoreToFile(InputStream source, File target)` | O1～O4 边下载边还原到新文件 | 单条网络响应流 → 新的 `.apk` 文件 |
+| `O4Session openFileRestore(File index, File workingApk)` | [O4 分组下载、并发写入与恢复](android/README.md#o4-分组下载与恢复) | 共享目录和分组响应流 → 工作文件 |
+| `long restore(InputStream source, OutputStream target)` | O1～O3 使用 Android 安装会话，或需要边下载边还原 | 本地文件流或网络响应流 → 顺序写入目标流 |
+| `long restoreSegment(InputStream input, OutputStream output)` | O1～O3 各分片顺序到达 | 单片输入流 → 共用输出流 |
+| `long restoreSegment(InputStream input, File target, long apkOffset)` | O1～O3 多路下载，边下载边还原 | 单片输入流 → 工作文件指定区间 |
 | `long restoreFileSegment(File source, File target, long apkOffset)` | 分片已落盘，支持独立重试 | 单片 APKR 文件 → 工作文件指定区间 |
 
-即使 `.apkr` 已经下载到本地，也可以用 `restore` 直接写入 `PackageInstaller.Session`，省去先生成一份 APK 再复制到会话目录的步骤。
+三个 `Segment` 接口适用于 O1～O3 的独立分片。对于 O1～O3，即使 `.apkr` 已经下载到本地，也可以用 `restore` 直接写入 `PackageInstaller.Session`，省去先生成一份 APK 再复制到会话目录的步骤。
 
 ### 引入 AAR 并配置还原任务
 
-下载 [StorePack Android 0.10.0 AAR](https://github.com/zzjzzj1/storepack-apk/releases/download/v0.10.0/storepack-android-0.10.0.aar)，或使用 [Demo 随附的同一份 AAR](android/demo/libs/storepack-android-0.10.0.aar)。将它放入应用模块的 `libs/` 目录，在 Gradle 中添加依赖。AAR 自动识别 O1、O2 和 O3，内置 Zstd 解码器，支持 Android 7.0 及以上的 `armeabi-v7a` 和 `arm64-v8a`。
+将[预览版 AAR](android/demo/libs/storepack-android-0.11.0-preview.1.aar) 放入应用模块的 `libs/` 目录。该 AAR 支持 O1～O4，包含两种 ARM 架构的 JNI 库。[Android 接入与构建](android/README.md)
 
 ```kotlin
 dependencies {
-    implementation(files("libs/storepack-android-0.10.0.aar"))
+    implementation(files("libs/storepack-android-0.11.0-preview.1.aar"))
 }
 ```
 
@@ -791,7 +848,7 @@ StorePack sdk = new StorePack.Builder()
         .build();
 ```
 
-不调用 `setBufferBudgetMiB` 时，SDK 自动选择分包预算。O1 为 40 MiB，O2 为 100 MiB，O3 为 133 MiB。若需固定更低的预算，请先按包[估算最低需求](#按包估算并发所需的预算)。
+不调用 `setBufferBudgetMiB` 时，SDK 自动选择分包预算。O1 为 40 MiB，O2 为 100 MiB，O3 为 133 MiB，O4 为 178 MiB。若需固定更低的预算，请先按包[估算最低需求](#按包估算并发所需的预算)。
 
 所有接口都是**同步阻塞调用**，请在工作线程执行。成功时返回本次实际写出的 APK 字节数。输出上限仅限制最大值，调用方仍需核对返回值。输入损坏、超出限制或读写出错时会抛出 `IOException`。
 

@@ -297,3 +297,38 @@ fn dex_owner_index_allocation_fails_cleanly_and_can_retry() {
     first.resize(164, 0);
     check_structured_allocation(&plan, &first, 1 << 18);
 }
+
+#[cfg(unix)]
+#[test]
+fn o4_directory_and_brotli_input_oom_allow_retry() {
+    use apk_replay::O4Options;
+    use std::os::unix::fs::FileExt;
+
+    // Empty ZIP with a large opaque prefix, saved as one raw record.
+    let mut expected = vec![31u8; 97 << 10];
+    expected.extend_from_slice(b"PK\x05\x06");
+    expected.extend_from_slice(&[0; 18]);
+    let codec = Codec::new(1).unwrap();
+    let (wire, _) = codec
+        .pack_o4(
+            &expected,
+            O4Options {
+                quality: 3,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let table_bytes = u32::from_le_bytes(wire[17..21].try_into().unwrap()) as usize;
+    let mut src = tempfile::tempfile().unwrap();
+    src.write_all(&wire).unwrap();
+    let dst = tempfile::tempfile().unwrap();
+    for size in [table_bytes, 128 << 10] {
+        expect_oom(size, 1, || codec.restore_file(&src, &dst, expected.len()));
+        // Whole-file callers discard the incomplete file before retrying.
+        dst.set_len(0).unwrap();
+    }
+    codec.restore_file(&src, &dst, expected.len()).unwrap();
+    let mut actual = vec![0u8; expected.len()];
+    dst.read_exact_at(&mut actual, 0).unwrap();
+    assert!(actual == expected);
+}

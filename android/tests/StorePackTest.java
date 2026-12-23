@@ -1,4 +1,5 @@
 import io.github.zzjzzj1.storepack.StorePack;
+import io.github.zzjzzj1.storepack.O4Session;
 
 import java.io.*;
 import java.nio.ByteBuffer;
@@ -331,6 +332,82 @@ public final class StorePackTest {
         check(target.delete(), "race cleanup");
     }
 
+    private static void o4(StorePack sdk) throws Exception {
+        File src = new File("o4.apkr");
+        File index = new File("o4-index.apkr");
+        byte[] expected = bytes(new File("o3.apk"));
+        File dst = new File("o4-target.apk");
+        check(sdk.restoreFile(src, dst) == expected.length, "O4 file");
+        check(Arrays.equals(expected, bytes(dst)) && dst.delete(), "O4 file bytes");
+        byte[] input = bytes(src);
+        check(sdk.restoreToFile(new ByteArrayInputStream(input), dst) == expected.length, "O4 download");
+        check(Arrays.equals(expected, bytes(dst)) && dst.delete(), "O4 download bytes");
+        expect(IOException.class, () -> sdk.restore(new ByteArrayInputStream(input),
+                                                     new ByteArrayOutputStream()));
+        expect(IOException.class, () -> sdk.restoreToFile(
+                new ByteArrayInputStream(input, 0, input.length - 1), dst));
+        check(!dst.exists(), "O4 partial published");
+        O4Session session = sdk.openFileRestore(index, dst);
+        try (O4Session first = session) {
+            check(first.getGroupCount() >= 2 && first.getApkBytes() == expected.length, "O4 sizes");
+            expect(IOException.class, first::finish);
+            expect(IOException.class, () -> first.restoreGroup(0, new ByteArrayInputStream(new byte[0])));
+            byte[] group = bytes(new File("o4-group-0.apkr"));
+            first.restoreGroup(0, new ByteArrayInputStream(group));
+            expect(IOException.class, () -> first.restoreGroup(0, new ByteArrayInputStream(group)));
+            first.syncData();
+        }
+        session.close();
+        expect(IOException.class, session::finish);
+        try (O4Session resumed = sdk.openFileRestore(index, dst)) {
+            check(resumed.reuseGroup(0), "O4 verified prefix");
+            List<FutureTask<Long>> work = new ArrayList<>();
+            for (int id = resumed.getGroupCount() - 1; id >= 1; id--) {
+                final int group = id;
+                FutureTask<Long> job = new FutureTask<>(() -> {
+                    try (InputStream in = new FileInputStream("o4-group-" + group + ".apkr")) {
+                        return resumed.restoreGroup(group, in);
+                    }
+                });
+                new Thread(job).start();
+                work.add(job);
+            }
+            for (FutureTask<Long> task : work) check(task.get() > 0, "O4 worker");
+            check(resumed.finish() == expected.length, "O4 complete");
+        }
+        check(Arrays.equals(expected, bytes(dst)) && dst.delete(), "O4 resumed bytes");
+
+        // A response with several groups is accepted or retried as a whole.
+        // The same session can read its directory from the complete archive.
+        try (O4Session parts = sdk.openFileRestore(src, dst)) {
+            int start = (int) index.length();
+            int n = parts.getGroupCount();
+            expect(IOException.class, () -> parts.restoreGroups(0, n,
+                    new ByteArrayInputStream(input, start, input.length - start - 1)));
+            expect(IOException.class, parts::finish);
+            check(parts.restoreGroups(0, n, new ByteArrayInputStream(input, start, input.length - start))
+                    == expected.length, "O4 multi-group retry");
+            check(parts.finish() == expected.length, "O4 multi-group complete");
+        }
+        check(Arrays.equals(expected, bytes(dst)), "O4 multi-group bytes");
+        // Length alone must not allow corrupted cached output to be reused.
+        try (RandomAccessFile scratch = new RandomAccessFile(dst, "rw")) {
+            scratch.write(expected[0] ^ 1);
+        }
+        try (O4Session retry = sdk.openFileRestore(index, dst)) {
+            int missing = 0;
+            for (int id = 0; id < retry.getGroupCount(); id++) {
+                if (retry.reuseGroup(id)) continue;
+                missing++;
+                try (InputStream group = new FileInputStream("o4-group-" + id + ".apkr")) {
+                    retry.restoreGroup(id, group);
+                }
+            }
+            check(missing == 1 && retry.finish() == expected.length, "O4 single group repair");
+        }
+        check(Arrays.equals(expected, bytes(dst)) && dst.delete(), "O4 repaired bytes");
+    }
+
     public static void main(String[] args) throws Exception {
         String[] before = new File(".").list();
         expect(IllegalArgumentException.class, () -> new StorePack.Builder().setThreads(0));
@@ -341,6 +418,7 @@ public final class StorePackTest {
         }
         expect(IllegalArgumentException.class, () -> new StorePack.Builder().setMaxApkBytes(0));
         StorePack sp = new StorePack();
+        o4(sp);
         expect(NullPointerException.class, () -> sp.restore(null, new ByteArrayOutputStream()));
         expect(NullPointerException.class, () -> sp.restoreFile(null, new File("out")));
         for (String name : new String[]{"regular", "stored", "o2", "o2-large", "o3"}) {

@@ -110,6 +110,54 @@ def check_split(binary, apk, wire, directory, count='3'):
         raise RuntimeError('part ranges do not cover the full source')
 
 
+def check_o4(binary, apk, folder):
+    wire = folder / 'o4.apkr'
+    bad = folder / 'bad.apkr'
+    for flag, value in [('--quality', '12'), ('--level', '3'), ('--group-mib', '0'),
+                        ('--group-mib', '129'), ('--reorder', 'sometimes')]:
+        cmd = [binary, 'pack', apk, bad, '-O4', flag, value]
+        if subprocess.run(cmd, capture_output=True).returncode == 0 or bad.exists():
+            raise RuntimeError(f'accepted invalid O4 option {flag} {value}')
+    subprocess.run([binary, 'pack', apk, wire, '-O4', '--group-mib', '1', '--quality', '4',
+                    '--threads', '2', '--reorder', 'auto'], check=True)
+    for count in ['auto', '1']:
+        parts = folder / f'o4-parts-{count}'
+        subprocess.run([binary, 'split', wire, parts, '--parts', count], check=True)
+        meta = json.loads((parts / 'manifest.json').read_text())
+        data = (parts / meta['index']).read_bytes()
+        groups = meta['groupCount']
+        if (meta['version'] != 2 or meta['mode'] != 'O4' or meta['indexLength'] != len(data)
+                or meta['apkrLength'] != wire.stat().st_size or meta['apkLength'] != apk.stat().st_size
+                or meta['partCount'] != (groups if count == 'auto' else 1)
+                or len(meta['parts']) != meta['partCount'] or groups < 2):
+            raise RuntimeError('incorrect O4 split manifest')
+        first = output = 0
+        for i, part in enumerate(meta['parts']):
+            chunk = (parts / part['file']).read_bytes()
+            if (part['index'] != i or part['sourceOffset'] != len(data)
+                    or part['sourceLength'] != len(chunk) or part['firstGroup'] != first
+                    or part['groupCount'] <= 0 or 'apkOffset' in part):
+                raise RuntimeError('wrong O4 group mapping')
+            data += chunk
+            first += part['groupCount']
+            output += part['apkLength']
+        if data != wire.read_bytes() or first != groups or output != meta['apkLength']:
+            raise RuntimeError('O4 ranges do not cover the archive')
+        restored = folder / f'from-parts-{count}.apk'
+        subprocess.run([binary, 'restore', parts, restored], check=True)
+        if not filecmp.cmp(apk, restored, shallow=False):
+            raise RuntimeError('O4 split restore differs from input')
+    out = folder / 'o4.apk'
+    subprocess.run([binary, 'restore', wire, out, '--buffer-mib', '46'], check=True)
+    if not filecmp.cmp(apk, out, shallow=False):
+        raise RuntimeError('O4 file restore differs from input')
+    corrupt = folder / 'corrupt.apk'
+    bad.write_bytes(wire.read_bytes()[:-1])
+    if (subprocess.run([binary, 'restore', bad, corrupt], capture_output=True).returncode == 0
+            or corrupt.exists()):
+        raise RuntimeError('truncated O4 archive produced an output')
+
+
 def run(binary):
     binary = Path(binary).resolve()
     subprocess.run([binary, '--version'], check=True)
@@ -170,7 +218,8 @@ def run(binary):
         if not filecmp.cmp(apk, out, shallow=False):
             raise RuntimeError('grouped round trip failed')
         check_split(binary, apk, wire, Path(temp), 'auto')
-        print('O1, O2, O3 and split byte-for-byte round trips passed.')
+        check_o4(binary, apk, Path(temp))
+        print('O1, O2, O3, O4 and split byte-for-byte round trips passed.')
 
 
 if __name__ == '__main__':

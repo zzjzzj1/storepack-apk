@@ -32,6 +32,17 @@ def fixtures(work):
     run(ROOT / 'target/release/storepack-apk', 'pack', work / 'o2-large.apk',
         work / 'o2-large.apkr', '-O2', '--level', '3', '--threads', '2')
     pack_grouped(ROOT / 'target/release/storepack-apk', work / 'o3.apk', work / 'o3.apkr')
+    binary = ROOT / 'target/release/storepack-apk'
+    run(binary, 'pack', work / 'o3.apk', work / 'o4.apkr', '-O4',
+        '--quality', '4', '--group-mib', '1', '--threads', '2', '--reorder', 'always')
+    parts = work / 'o4-parts'
+    run(binary, 'split', work / 'o4.apkr', parts, '--parts', 'auto')
+    plan = json.loads((parts / 'manifest.json').read_text())
+    if plan['version'] != 2 or plan['groupCount'] < 2:
+        raise RuntimeError('Expected multiple O4 groups')
+    (parts / plan['index']).replace(work / 'o4-index.apkr')
+    for i, part in enumerate(plan['parts']):
+        (parts / part['file']).replace(work / f'o4-group-{i}.apkr')
     for name in ('regular', 'stored'):
         apk, wire = work / f'{name}.apk', work / f'{name}.apkr'
         make_fixture(apk)

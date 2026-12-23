@@ -38,6 +38,10 @@ def collect_licenses(target, destination):
         folder = destination / short
         folder.mkdir()
         files = set(src.glob('LICENSE*')) | set(src.glob('COPYING*')) | set(src.glob('NOTICE*'))
+        if package['name'] == 'brotlic-sys':
+            shutil.copy2(src / 'brotli' / 'LICENSE', folder / 'Brotli-LICENSE')
+        if package['name'] == 'libsais-sys':
+            shutil.copy2(src / 'libsais' / 'LICENSE', folder / 'libsais-LICENSE')
         if package['name'] == 'zstd-sys':
             native = src / 'zstd' / 'LICENSE'
             shutil.copy2(native, folder / 'Zstandard-LICENSE')
@@ -60,9 +64,11 @@ def collect_licenses(target, destination):
 
 def copy_documents(contents, version):
     """Resolve source-tree links against the matching release tag in CLI archives."""
-    docs = ('LICENSE', 'README.md', 'THIRD-PARTY.md', 'docs/o2.md', 'docs/o3.md',
+    docs = ('LICENSE', 'README.md', 'THIRD-PARTY.md', 'docs/o2.md', 'docs/o3.md', 'docs/o4.md',
             'docs/structured-transforms.md', 'docs/deflate-replay.md')
     repo = 'https://github.com/zzjzzj1/storepack-apk'
+
+    ref = 'preview/o4' if '-preview.' in version else f'v{version}'
 
     def link(match):
         target = match.group(1)
@@ -73,7 +79,7 @@ def copy_documents(contents, version):
         path = posixpath.normpath(posixpath.join(posixpath.dirname(name), path))
         if path in docs:
             return match.group(0)
-        return f']({repo}/{section}/v{version}/{path}{anchor}{fragment})'
+        return f']({repo}/{section}/{ref}/{path}{anchor}{fragment})'
 
     for name in docs:
         source = ROOT / name

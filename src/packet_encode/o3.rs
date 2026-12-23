@@ -8,14 +8,14 @@ use crate::{decode, O3Options, Optimization, PackStats};
 use rayon::{prelude::*, ThreadPool};
 
 #[derive(Default, Clone, Copy)]
-struct Boundary {
-    apk: usize,
-    plan: usize,
+pub(super) struct Boundary {
+    pub(super) apk: usize,
+    pub(super) plan: usize,
 }
 
-struct Plans {
-    data: Vec<u8>,
-    boundaries: Vec<Boundary>,
+pub(super) struct Plans {
+    pub(super) data: Vec<u8>,
+    pub(super) boundaries: Vec<Boundary>,
     raw_chunk: usize,
 }
 
@@ -126,15 +126,15 @@ impl Plans {
     }
 }
 
-pub(crate) fn pack(
+pub(super) fn select(
     apk: &[u8],
     options: O3Options,
     pool: &ThreadPool,
-) -> Result<(Vec<u8>, PackStats)> {
+) -> Result<(Plans, PackStats)> {
     // Keep the bounded per-record search independent of the more expensive
     // outer compression level. Low levels are useful for fast server builds.
     let target = options.frame_bytes.unwrap_or(usize::MAX);
-    let (packets, mut stats) = prepare(apk, options.level.min(19), true, Optimization::O3, pool)?;
+    let (packets, stats) = prepare(apk, options.level.min(19), true, Optimization::O3, pool)?;
     let mut plans = Plans::new(apk.len(), &stats, target)?;
     for p in packets {
         plans.append(apk, p.best)?;
@@ -142,6 +142,16 @@ pub(crate) fn pack(
     if plans.boundaries.last().unwrap().apk != apk.len() || apk.is_empty() {
         return Err(invalid("incomplete O3 plan"));
     }
+    Ok((plans, stats))
+}
+
+pub(crate) fn pack(
+    apk: &[u8],
+    options: O3Options,
+    pool: &ThreadPool,
+) -> Result<(Vec<u8>, PackStats)> {
+    let target = options.frame_bytes.unwrap_or(usize::MAX);
+    let (plans, mut stats) = select(apk, options, pool)?;
     let frames = plans.frames(target, options.level, pool)?;
     stats.groups = frames.len();
     stats.plan_bytes = plans.data.len();

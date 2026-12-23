@@ -137,6 +137,9 @@ impl Info {
     fn read(source: &mut impl Read, remaining: usize) -> Result<Self> {
         let mut h = [0; STREAM_HEADER];
         source.read_exact(&mut h[..HEADER])?;
+        if h[0] == crate::o4::MODE {
+            return Err(invalid("O4 requires positioned file output"));
+        }
         if matches!(h[0], STORED | STREAMED | GROUPED) {
             let size = if h[0] == STORED { 17 } else { STREAM_HEADER };
             source.read_exact(&mut h[HEADER..size])?;

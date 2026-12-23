@@ -2,6 +2,7 @@
 import argparse
 import csv
 import hashlib
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -24,7 +25,7 @@ def equal(left, right):
 def check_file(path, case, key):
     h = hashlib.sha256()
     with path.open("rb") as handle:
-        if key in ("o1", "o2", "o3"):
+        if key in ("o1", "o2", "o3", "o4"):
             magic = handle.read(8)
             if magic != b"ZZJZZH01":
                 raise ValueError(f"Unexpected StorePack magic: {path}")
@@ -43,7 +44,7 @@ def restore(tool, source, dest, size, threads, stream, budget=None):
     if not stream:
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
         return
-    # A true pipe selects restore_stream even when the input was cached on disk.
+    # A real pipe exercises sequential input, including O4 positioned file output.
     with source.open("rb") as reader, subprocess.Popen(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL) as child:
         with child.stdin:
@@ -60,8 +61,14 @@ def verify(case, args):
         restored = Path(tmp) / "restored.apk"
         if args.repack:
             wire = Path(tmp) / "new.apkr"
-            options = (["--level", "22", "--frame-mib", "128"] if args.mode == "o3"
-                       else ["--level", "19", "--chunk-stored", "true"])
+            if args.mode == "o4":
+                pack = json.loads((HERE / "o4.json").read_text())["pack"]
+                options = ["--quality", str(pack["quality"]), "--group-mib", str(pack["group_mib"]),
+                           "--reorder", pack["reorder"], "--threads", str(pack["threads"])]
+            elif args.mode == "o3":
+                options = ["--level", "22", "--frame-mib", "128"]
+            else:
+                options = ["--level", "19", "--chunk-stored", "true"]
             subprocess.run([args.binary, "pack", apk, wire, "-" + args.mode.upper(), *options],
                            check=True, stdout=subprocess.DEVNULL)
         else:
@@ -88,7 +95,7 @@ def main():
     parser.add_argument("--binary", type=Path, default=HERE.parents[1] / "target/release/storepack-apk")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--variant", choices=("original", "stored"), default="original")
-    parser.add_argument("--mode", choices=("o1", "o2", "o3"), default="o2")
+    parser.add_argument("--mode", choices=("o1", "o2", "o3", "o4"), default="o2")
     parser.add_argument("--buffer-mib", type=int)
     parser.add_argument("--package", action="append", help="Restrict to a package name, repeatable")
     source = parser.add_mutually_exclusive_group()
@@ -101,6 +108,14 @@ def main():
     source_file = HERE / "cases.csv"
     with source_file.open(encoding="utf-8", newline="") as handle:
         cases = [row for row in csv.DictReader(handle) if row["variant"] == args.variant]
+    if args.mode == "o4":
+        with (HERE / "o4.csv").open(encoding="utf-8", newline="") as handle:
+            archives = {r["id"]: r for r in csv.DictReader(handle) if r["variant"] == args.variant}
+        for case in cases:
+            archive = archives[case["id"]]
+            if any(archive[k] != case[k] for k in ("package", "apk_sha256")):
+                parser.error("O4 input does not match case " + case["id"])
+            case.update(archive)
     if not cases:
         parser.error("No cases found for variant")
     if args.package:

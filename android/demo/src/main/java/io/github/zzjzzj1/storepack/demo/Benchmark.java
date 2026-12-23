@@ -33,6 +33,7 @@ final class Benchmark {
         final File file;
         final long bytes;
         final boolean storePack;
+        final boolean o4;
 
         Source(String name, File file) throws IOException {
             this.name = name;
@@ -43,8 +44,12 @@ final class Benchmark {
                 in.readFully(header);
                 if (Arrays.equals(header, APKR_MAGIC)) {
                     storePack = true;
+                    // The mode follows the 8-byte APK length. The SDK validates the full input.
+                    in.readLong();
+                    o4 = in.read() == 73;
                 } else if (ByteBuffer.wrap(header).getInt() == 0x28b52ffd) {
                     storePack = false;
+                    o4 = false;
                 } else {
                     throw new IOException("请选择 StorePack 的 .apkr 或标准 .zst 文件");
                 }
@@ -113,7 +118,11 @@ final class Benchmark {
         long written;
         long start = System.nanoTime();
         if (source.storePack) {
-            if (options.stream) {
+            if (options.stream && source.o4) {
+                try (InputStream in = new FileInputStream(source.file)) {
+                    written = sdk.restoreToFile(in, output);
+                }
+            } else if (options.stream) {
                 try (InputStream in = new FileInputStream(source.file);
                      OutputStream out = new FileOutputStream(output)) {
                     written = sdk.restore(in, out);

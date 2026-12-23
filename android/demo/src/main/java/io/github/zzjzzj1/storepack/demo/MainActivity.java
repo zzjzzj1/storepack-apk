@@ -489,18 +489,23 @@ public final class MainActivity extends Activity {
         } else {
             summary.setText("还原完成    ·    APK  " + size(r.bytes) + "    ·    可导出");
         }
-        hint.setText("无预热，首轮计时。线程和缓冲仅用于 StorePack。");
+        hint.setText(state.sp != null && state.sp.o4
+                ? (opt.stream ? "O4 单流输入，单路解码，按位置写入 APK。" : "O4 文件模式，按组并行解码并定位写入 APK。")
+                : "无预热，首轮计时。线程和缓冲仅用于 StorePack。");
     }
 
     private void details() {
         Benchmark.Result r = state.result;
         if (r == null || state.busy) return;
         StringBuilder s = new StringBuilder("输出 APK  ").append(size(r.bytes)).append("\n");
-        if (r.sp != null) s.append("StorePack  ").append(BuildConfig.VERSION_NAME).append(" · ")
-                .append(state.options.stream ? "流式" : "文件").append(" · ")
-                .append(state.options.threads).append(" 线程 · ")
-                .append(state.options.budget == 0 ? "自动预算" : state.options.budget + " MiB")
-                .append('\n');
+        if (r.sp != null) {
+            boolean single = state.options.stream && state.sp.o4;
+            s.append("StorePack  ").append(BuildConfig.VERSION_NAME).append(" · ")
+                    .append(single ? "O4 单流到文件" : state.options.stream ? "流式" : "文件").append(" · ")
+                    .append(single ? "单路解码" : "最多 " + state.options.threads + " 线程").append(" · ")
+                    .append(state.options.budget == 0 ? "自动预算" : state.options.budget + " MiB")
+                    .append('\n');
+        }
         if (r.zstd != null) s.append("Zstd JNI  ").append(BuildConfig.ZSTD_VERSION).append(" · 单流\n");
         if (state.pair()) {
             double pct = 100.0 * (1 - (double)state.sp.bytes / state.zstd.bytes);

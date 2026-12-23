@@ -30,7 +30,7 @@ pub(crate) fn append(dst: &mut Vec<u8>, info: Info, body: &[u8]) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn read_header(reader: &mut dyn Read, plan: &mut usize, output: usize) -> Result<Info> {
+pub(crate) fn read_header(reader: &mut dyn Read, plan: &mut usize, output: usize) -> Result<Info> {
     let mut h = [0; MAX_HEADER];
     if *plan < BASE {
         return Err(invalid("short O3 record header"));

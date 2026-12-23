@@ -1,7 +1,9 @@
 //! Positioned I/O for a completed download. Each job writes a disjoint final
 //! APK range. A completed frame releases its budget for the next frame.
+mod o4;
 use crate::bytes::{invalid, Result};
 use crate::{packet, stored, Codec};
+pub use o4::O4Session;
 use std::fs::{File, Metadata};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{FileExt, MetadataExt};
@@ -187,7 +189,22 @@ impl Codec {
             file: source,
             pos: 0,
         };
-        let size = packet::read_header(&mut cursor, limit)?;
+        // One short read identifies file-oriented O4 without an extra
+        // pread on the existing O1/O2/O3 file path.
+        let size = if input.len() > packet::ARCHIVE_HEADER as u64 {
+            let mut prefix = [0u8; packet::ARCHIVE_HEADER + 1];
+            cursor.read_exact(&mut prefix)?;
+            if crate::O4Index::matches(&prefix) {
+                if segment.is_some() {
+                    return Err(invalid("O4 ranges require a shared O4 directory"));
+                }
+                return self.restore_o4_file(source, destination, limit, input.len());
+            }
+            cursor.pos = packet::ARCHIVE_HEADER as u64;
+            packet::read_header(&mut &prefix[..], limit)?
+        } else {
+            packet::read_header(&mut cursor, limit)?
+        };
         let expected_file_len = if segment.is_some() {
             output.len()
         } else {

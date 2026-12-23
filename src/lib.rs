@@ -9,6 +9,7 @@ mod ffi;
 mod file_restore;
 mod format;
 mod huffman;
+mod o4;
 mod packet;
 mod packet_encode;
 mod stored;
@@ -19,6 +20,9 @@ mod zip;
 use bytes::{invalid, Result};
 use std::{io, time::Duration};
 
+#[cfg(unix)]
+pub use file_restore::O4Session;
+pub use o4::{O4Group, O4Index, O4Layout, O4Options, O4Part, O4_BUFFER_BUDGET};
 pub use packet::split::{plan_split, plan_split_auto, SplitPart};
 
 /// Smallest supported in-flight packet budget, in bytes. This covers a 16 MiB
@@ -207,6 +211,12 @@ impl Codec {
             ));
         }
         packet_encode::o3::pack(apk, options, &self.pool)
+    }
+
+    /// Encode a file-oriented O4 archive. O3 record selection is independent
+    /// of Brotli quality. Only the outer layout and compression change.
+    pub fn pack_o4(&self, apk: &[u8], options: O4Options) -> Result<(Vec<u8>, PackStats)> {
+        packet_encode::o4::pack(apk, options, &self.pool)
     }
 
     /// Inflate the columns and replay groups into disjoint APK slices.
